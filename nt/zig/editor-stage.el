@@ -212,6 +212,12 @@
                     "org/org-macro.el" "org/org-element.el" "org/oc.el" "org/ol.el"
                     "emacs-lisp/cl-lib.el" "loaddefs.el"))
       (emacs-zig--compile (expand-file-name file lisp-directory)))
+    ;; Semantic's HTML compile-time require must see the initialized mode
+    ;; maps. Load SGML outside the byte compiler's per-file bindings, just
+    ;; as a separate batch process would when compiling after SGML.
+    (require 'sgml-mode)
+    (unless (keymapp (bound-and-true-p html-mode-map))
+      (error "SGML bootstrap did not initialize html-mode-map"))
     (message "Byte-compiling the standard Lisp tree")
     (dolist (dir dirs)
       (dolist (file (directory-files dir t "^[^.].*\\.el\\'"))
