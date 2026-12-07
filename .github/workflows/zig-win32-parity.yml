@@ -63,6 +63,13 @@ jobs:
           editor="$(cygpath -u "$RUNNER_TEMP")/upstream-emacs/bin/emacs.exe"
           "$editor" -Q --batch -l "$(cygpath -m "$PWD/zig-source/nt/zig/windows-capabilities.el")" | tee "$dest/upstream.txt"
           pacman -Q > "$dest/msys2-packages.txt"
+      - name: Inventory the upstream install tree (SDK DLLs remain external)
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'upstream-emacs'
+          $dest = Join-Path $env:RUNNER_TEMP 'parity-reference/upstream-files.tsv'
+          python zig-source/nt/zig/package-inventory.py $prefix --manifest $dest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: upstream-capabilities
@@ -109,15 +116,41 @@ jobs:
           $env:EMACS_ZIG_TEST_NATIVE_MODE = 'preload'
           & $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/native-bundle-smoke.el')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            $standalone = @(& $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/windows-capabilities.el'))
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($feature in 'gnutls', 'lcms2', 'libxml2', 'sqlite', 'treesit', 'zlib') {
+              if ("$feature=yes" -cnotin $standalone) { throw "Bundled DLL not usable without an SDK: $feature" }
+            }
+          } finally {
+            Pop-Location
+          }
           $jit = Join-Path $prefix 'jit-sdk/bin'
           $env:Path = "$jit;$env:EMACS_ZIG_DIR"
           $result = @(& $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/windows-capabilities.el'))
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $result | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'zig-capabilities.txt')
+      - name: Inventory the actual ZIP and verify bundled helpers
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'zig-full'
+          $portable = @(Get-ChildItem -LiteralPath $prefix -Filter 'emacs-*-x86_64-windows.zip')
+          if ($portable.Count -ne 1) { throw 'Expected a single portable ZIP' }
+          $dest = Join-Path $env:RUNNER_TEMP 'zig-files.tsv'
+          python nt/zig/package-inventory.py $portable[0].FullName --manifest $dest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rows = Import-Csv -LiteralPath $dest -Delimiter "`t"
+          $names = $rows | ForEach-Object { Split-Path -Leaf $_.path }
+          foreach ($helper in 'emacs.exe','runemacs.exe','addpm.exe','emacsclient.exe','emacsclientw.exe','etags.exe','ebrowse.exe','hexl.exe','movemail.exe','cmdproxy.exe','ddeclient.exe','rcs2log') {
+            if ($helper -notin $names) { throw "Incomplete ZIP: $helper missing" }
+          }
+          if (-not ($rows | Where-Object { $_.category -eq 'DLL' })) { throw 'No managed DLLs in full-feature package' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zig-capabilities
-          path: ${{ runner.temp }}/zig-capabilities.txt
+          path: |
+            ${{ runner.temp }}/zig-capabilities.txt
+            ${{ runner.temp }}/zig-files.tsv
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

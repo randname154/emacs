@@ -123,6 +123,17 @@ jobs:
           } finally {
             Pop-Location
           }
+      - name: Inventory the verified ZIP
+        run: |
+          $portable = Join-Path 'zig install' $env:EMACS_ZIP
+          $manifest = Join-Path $env:RUNNER_TEMP 'emacs-baseline-files.tsv'
+          python nt/zig/package-inventory.py $portable --manifest $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: emacs-baseline-inventory
+          path: ${{ runner.temp }}/emacs-baseline-files.tsv
+          if-no-files-found: error
       - name: Upload verified portable ZIP
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
