@@ -123,6 +123,8 @@
                     (not (equal (getenv "EMACS_ZIG_SMALL_JA_DIC") "yes")))))
 
 (defun emacs-zig--grammars (root lisp)
+  ;; These generators run before master has generated its CL autoloads.
+  (require 'cl-extra)
   (require 'semantic/bovine/grammar)
   (require 'semantic/wisent/grammar)
   (require 'semantic/db-file)
