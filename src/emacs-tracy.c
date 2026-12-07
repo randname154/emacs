@@ -267,8 +267,8 @@ emacs_tracy_init (void)
 {
   const char *enable = getenv ("EMACS_TRACY");
   DWORD len = GetEnvironmentVariableW (L"EMACS_TRACY_LISP_TRACE", trace_path,
-                                        ARRAYELTS (trace_path));
-  emacs_tracy_lisp_enabled = len > 0 && len < ARRAYELTS (trace_path);
+                                        countof (trace_path));
+  emacs_tracy_lisp_enabled = len > 0 && len < countof (trace_path);
   if (!(enable && !strcmp (enable, "1")) && !emacs_tracy_lisp_enabled)
     return;
 
