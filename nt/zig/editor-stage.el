@@ -10,6 +10,20 @@
                           (directory-files-recursively root "." t))
               #'string<)))
 
+(defun emacs-zig--bootstrap-load-path (lisp directories)
+  ;; CEDET's nested directories have their own qualified library names.
+  ;; E.g. cedet/srecode/map.el must not shadow emacs-lisp/map.el.
+  (append (seq-remove
+           (lambda (path)
+             (let ((rel (file-relative-name path lisp)))
+               (or (string-prefix-p "cedet/" rel)
+                   (string-prefix-p "leim/" rel)
+                   (member rel '("term" "obsolete")))))
+           directories)
+          ;; As in subdirs.el, obsolete libraries remain available last.
+          (list (expand-file-name "obsolete" lisp))
+          load-path))
+
 (defun emacs-zig--subdirs-files (lisp directories)
   ;; Match build-aux/update-subdirs: CEDET supplies its own startup
   ;; setup; obsolete libraries are searched last.
@@ -154,19 +168,7 @@
          (stage (file-name-as-directory (expand-file-name (getenv "EMACS_ZIG_STAGE"))))
          (lisp-directory (file-name-as-directory (expand-file-name "lisp" stage)))
          (dirs (emacs-zig--subdirectories lisp-directory))
-         (load-path (append
-                     (seq-remove
-                      (lambda (path)
-                        (let ((rel (file-relative-name path lisp-directory)))
-                          (or (string-prefix-p "cedet/" rel)
-                              (string-prefix-p "leim/" rel)
-                              (equal rel "term")
-                              (equal rel "obsolete"))))
-                      dirs)
-                     ;; The upstream subdirs.el adds obsolete last.  Some
-                     ;; supported sources still compile against iswitchb.
-                     (list (expand-file-name "obsolete" lisp-directory))
-                     load-path))
+         (load-path (emacs-zig--bootstrap-load-path lisp-directory dirs))
          (load-prefer-newer t)
          (org--inhibit-version-check t)
          (default-directory lisp-directory)
@@ -227,7 +229,7 @@
                      (lambda (path) (member (file-relative-name path lisp-directory)
                                             '("obsolete" "term")))
                      dirs))
-         (load-path (append dirs load-path))
+         (load-path (emacs-zig--bootstrap-load-path lisp-directory dirs))
          (debug-on-error t)
          (max-lisp-eval-depth 10000))
     ;; The bootstrap dump predates the generated autoload files.  cl-lib
