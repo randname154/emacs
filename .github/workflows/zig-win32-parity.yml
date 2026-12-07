@@ -13,6 +13,12 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 100
     steps:
+      # nt/INSTALL.W64 requires preserving LF for Autoconf input.
+      - name: Disable Git end-of-line conversion before checkout
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           path: zig-source
@@ -42,6 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EMACS_UPSTREAM"
+          git ls-files --eol -- configure.ac | grep -Eq 'i/lf[[:space:]]+w/lf'
           prefix="$(cygpath -u "$RUNNER_TEMP")/upstream-emacs"
           bash ./autogen.sh
           ./configure --prefix="$prefix" --without-dbus --with-native-compilation=yes
