@@ -17,11 +17,12 @@
       ;; Give the OS a chance to schedule the independent heartbeat.
       ;; Do not call sit-for/sleep-for: that would suspend the busy clock.
       (ignore))))
-(when (equal (getenv "EMACS_TRACY") "1")
+(when (equal (getenv "EMACS_TRACY_TEST_BUSY") "1")
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "<f9>") #'tracy-test-busy-command)
     (let ((overriding-local-map map))
-      (execute-kbd-macro (kbd "<f9>")))))
+      (execute-kbd-macro (kbd "<f9>"))))
+  (princ "Busy command returned\n"))
 
 ;; Check only fresh events, after the stress command can wrap the ring.
 (require 'bytecomp)
@@ -29,9 +30,9 @@
 ;; Exercise both byte-code call return paths: closure-to-closure and subr.
 (defun tracy-test-bytecode-leaf () 'bytecode-ok)
 (defun tracy-test-bytecode ()
-  (prog1 (tracy-test-bytecode-leaf) (symbol-value 'noninteractive)))
+  (cons (tracy-test-bytecode-leaf) (emacs-pid)))
 (byte-compile 'tracy-test-bytecode-leaf)
 (byte-compile 'tracy-test-bytecode)
-(unless (eq (tracy-test-bytecode) 'bytecode-ok)
+(unless (eq (car (tracy-test-bytecode)) 'bytecode-ok)
   (error "byte-code call"))
 (princ "Lisp tracing smoke test completed\n")

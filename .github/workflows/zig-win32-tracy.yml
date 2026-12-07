@@ -40,14 +40,24 @@ jobs:
           $editor = Join-Path $dest 'bin/emacs.exe'
           $trace = Join-Path $env:RUNNER_TEMP 'lisp trace.tsv'
           Remove-Item Env:EMACS_TRACY, Env:EMACS_TRACY_LISP_TRACE -ErrorAction SilentlyContinue
+          $env:EMACS_TRACY_TEST_BUSY = '1'
+          Write-Host 'Profilers disabled: exercise the command and unwind paths'
           & $editor -Q --batch -l nt/zig/tracy-smoke.el
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Lisp recorder only: verify the trace file and call stack'
           $env:EMACS_TRACY_LISP_TRACE = $trace
           & $editor -Q --batch -l nt/zig/tracy-smoke.el
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python nt/zig/tracy-lisp-trace.py $trace "$trace.json" --check-smoke
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Tracy client only: start the client and exit normally'
+          Remove-Item Env:EMACS_TRACY_LISP_TRACE
           $env:EMACS_TRACY = '1'
+          & $editor -Q --batch --eval '(progn (princ "Tracy command line reached") (sleep-for 0.1))'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Combined mode: observe a stall and match events on the same timeline'
+          Remove-Item -LiteralPath $trace
+          $env:EMACS_TRACY_LISP_TRACE = $trace
           & $editor -Q --batch -l nt/zig/tracy-smoke.el --eval '(sleep-for 0.1)'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python nt/zig/tracy-lisp-trace.py $trace "$trace.json" --check-smoke --check-heartbeat

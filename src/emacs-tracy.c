@@ -20,7 +20,7 @@ static HANDLE stop_event, heartbeat;
 static uint64_t frequency, heartbeat_samples, heartbeat_busy_max;
 /* Published by the main OS thread and consumed by the heartbeat. */
 static volatile LONG64 active_since;
-static wchar_t *trace_path;
+static wchar_t trace_path[32768];
 
 bool emacs_tracy_enabled;
 bool emacs_tracy_lisp_enabled;
@@ -144,7 +144,7 @@ overwritten (uint64_t total, uint64_t capacity)
 static void
 save_lisp_trace (void)
 {
-  if (!trace_path || GetCurrentThreadId () != main_thread_id)
+  if (GetCurrentThreadId () != main_thread_id)
     return;
   FILE *out = _wfopen (trace_path, L"wb");
   if (!out)
@@ -184,8 +184,6 @@ save_lisp_trace (void)
     }
   if (fclose (out))
     fputs ("Emacs Tracy: could not finish writing the Lisp trace\n", stderr);
-  free (trace_path);
-  trace_path = NULL;
 }
 
 static DWORD WINAPI
@@ -268,10 +266,9 @@ void
 emacs_tracy_init (void)
 {
   const char *enable = getenv ("EMACS_TRACY");
-  const wchar_t *path = _wgetenv (L"EMACS_TRACY_LISP_TRACE");
-  if (path && *path)
-    trace_path = _wcsdup (path);
-  emacs_tracy_lisp_enabled = trace_path != NULL;
+  DWORD len = GetEnvironmentVariableW (L"EMACS_TRACY_LISP_TRACE", trace_path,
+                                        ARRAYELTS (trace_path));
+  emacs_tracy_lisp_enabled = len > 0 && len < ARRAYELTS (trace_path);
   if (!(enable && !strcmp (enable, "1")) && !emacs_tracy_lisp_enabled)
     return;
 
