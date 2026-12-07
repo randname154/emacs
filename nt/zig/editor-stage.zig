@@ -96,7 +96,15 @@ pub fn main(init: std.process.Init) !void {
     const batch = [_][]const u8{ "--batch", "--no-site-file", "--no-site-lisp" };
     const dump = [_][]const u8{ "--bin-dest", "not-set", "--eln-dest", "not-set" };
     try run(io, env, src, &([_][]const u8{temacs} ++ batch ++ [_][]const u8{ "-l", "loadup", "--temacs=pbootstrap" } ++ dump));
-    try run(io, env, src, &([_][]const u8{boot} ++ batch ++ [_][]const u8{ "--eval", "(setq vc-handled-backends nil load-no-native t native-comp-jit-compilation nil native-comp-enable-subr-trampolines nil)", "-l", script, "-f", "emacs-zig-build-lisp" }));
+    const bootstrap_settings = [_][]const u8{
+        "--eval",
+        "(setq vc-handled-backends nil load-no-native t native-comp-jit-compilation nil native-comp-enable-subr-trampolines nil)",
+        "-l",
+        script,
+        "-f",
+    };
+    try run(io, env, src, &([_][]const u8{boot} ++ batch ++ bootstrap_settings ++ [_][]const u8{"emacs-zig-build-lisp"}));
+    try run(io, env, src, &([_][]const u8{boot} ++ batch ++ bootstrap_settings ++ [_][]const u8{"emacs-zig-build-metadata"}));
     try run(io, env, src, &([_][]const u8{temacs} ++ batch ++ [_][]const u8{ "-l", "loadup", "--temacs=pdump" } ++ dump));
     if (jit_bin) |bin| {
         // Expose the GCC runtime only to native compilation and the re-dump,

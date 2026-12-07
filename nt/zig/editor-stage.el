@@ -195,29 +195,13 @@
       (require 'loaddefs-gen)
       (let ((command-line-args-left autoload-dirs))
         (loaddefs-generate--emacs-batch))
-      (load (expand-file-name "loaddefs.el" lisp-directory) nil nil t)
-      (require 'cus-dep)
-      (let ((generated-custom-dependencies-file (expand-file-name "cus-load.el" lisp-directory))
-            (command-line-args-left autoload-dirs))
-        (custom-make-dependencies))
-      (require 'finder)
-      (let ((generated-finder-keywords-file (expand-file-name "finder-inf.el" lisp-directory))
-            (finder-dirs
-             (seq-remove (lambda (p) (string-prefix-p "leim" (file-relative-name p lisp-directory)))
-                         autoload-dirs)))
-        (apply #'finder-compile-keywords finder-dirs)))
+      (load (expand-file-name "loaddefs.el" lisp-directory) nil nil t))
     (dolist (file '("emacs-lisp/eieio.el" "emacs-lisp/eieio-base.el"
                     "cedet/semantic/db.el" "emacs-lisp/cconv.el"
                     "international/ja-dic-cnv.el" "org/ox.el" "org/ox-texinfo.el"
                     "org/org-macro.el" "org/org-element.el" "org/oc.el" "org/ol.el"
                     "emacs-lisp/cl-lib.el" "loaddefs.el"))
       (emacs-zig--compile (expand-file-name file lisp-directory)))
-    ;; Semantic's HTML compile-time require must see the initialized mode
-    ;; maps. Load SGML outside the byte compiler's per-file bindings, just
-    ;; as a separate batch process would when compiling after SGML.
-    (require 'sgml-mode)
-    (unless (keymapp (bound-and-true-p html-mode-map))
-      (error "SGML bootstrap did not initialize html-mode-map"))
     (message "Byte-compiling the standard Lisp tree")
     (dolist (dir dirs)
       (dolist (file (directory-files dir t "^[^.].*\\.el\\'"))
@@ -228,5 +212,31 @@
                     (re-search-forward "^;.*[^[:alpha:]]no-byte-compile: *t" nil t))
             (emacs-zig--compile file))))))
   (message "Finished native Lisp generation and byte compilation."))
+
+(defun emacs-zig-build-metadata ()
+  "Generate Custom and Finder data in a fresh bootstrap process."
+  ;; cus-dep evaluates declarations and registers their setters without
+  ;; initializing the libraries.  Keep that state out of the byte compiler.
+  (require 'seq "emacs-lisp/seq")
+  (let* ((stage (file-name-as-directory (expand-file-name (getenv "EMACS_ZIG_STAGE"))))
+         (lisp-directory (file-name-as-directory (expand-file-name "lisp" stage)))
+         (default-directory lisp-directory)
+         (coding-system-for-write 'utf-8-unix)
+         (dirs (emacs-zig--subdirectories lisp-directory))
+         (scan-dirs (seq-remove
+                     (lambda (path) (member (file-relative-name path lisp-directory)
+                                            '("obsolete" "term")))
+                     dirs))
+         (load-path (append dirs load-path)))
+    (require 'cus-dep)
+    (let ((generated-custom-dependencies-file (expand-file-name "cus-load.el" lisp-directory))
+          (command-line-args-left scan-dirs))
+      (custom-make-dependencies))
+    (require 'finder)
+    (let ((generated-finder-keywords-file (expand-file-name "finder-inf.el" lisp-directory))
+          (finder-dirs (seq-remove
+                        (lambda (path) (string-prefix-p "leim" (file-relative-name path lisp-directory)))
+                        scan-dirs)))
+      (apply #'finder-compile-keywords finder-dirs))))
 
 ;;; editor-stage.el ends here
