@@ -77,9 +77,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   zig-candidate:
-    if: contains(github.event.head_commit.message, '[emacs32-parity]')
+    if: contains(github.event.head_commit.message, '[emacs32-parity]') || contains(github.event.head_commit.message, '[emacs32-package-aot]')
     runs-on: windows-2022
     timeout-minutes: 100
+    env:
+      NATIVE_MODE: ${{ contains(github.event.head_commit.message, '[emacs32-package-aot]') && 'aot' || 'preload' }}
     defaults:
       run:
         shell: pwsh
@@ -101,7 +103,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:Path = $env:EMACS_ZIG_DIR
           $prefix = Join-Path $env:RUNNER_TEMP 'zig-full'
-          zig build package-win32 win32-jit-sdk -Dprofile=upstream -Doptimize=ReleaseSafe -Dlive-build-output=true --prefix $prefix --summary all
+          zig build package-win32 win32-jit-sdk -Dprofile=upstream "-Dwith-native-compilation=$env:NATIVE_MODE" -Doptimize=ReleaseSafe -Dlive-build-output=true --prefix $prefix --summary all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Probe the relocated portable package
         run: |
@@ -113,7 +115,7 @@ jobs:
           Expand-Archive -LiteralPath $portable[0].FullName -DestinationPath $dest
           $editor = Join-Path $dest 'bin/emacs.exe'
           $env:Path = $env:EMACS_ZIG_DIR
-          $env:EMACS_ZIG_TEST_NATIVE_MODE = 'preload'
+          $env:EMACS_ZIG_TEST_NATIVE_MODE = $env:NATIVE_MODE
           & $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/native-bundle-smoke.el')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location $env:RUNNER_TEMP
@@ -155,7 +157,7 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: emacs-32-full-windows-x64
+          name: emacs-32-full-${{ env.NATIVE_MODE }}-windows-x64
           path: ${{ runner.temp }}/zig-full/emacs-*-x86_64-windows.zip
           if-no-files-found: error
           compression-level: 1

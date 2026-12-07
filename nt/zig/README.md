@@ -105,7 +105,13 @@ This enables the managed optional libraries, GMP, native Lisp preloading and
 the managed SQLite extension API. Individual switches override the profile.
 The native Lisp value `yes` is an alias for `preload` (upstream's default
 when libgccjit is available), `no` is an alias for `false`, and the existing
-`true` remains JIT-only. Upstream's exact feature mix varies with its SDK and
+`true` remains JIT-only. For a distribution ZIP comparable to a full GNU
+Windows release, add `-Dwith-native-compilation=aot` to include the
+remaining bundled native Lisp, not only the preloads. The separate GCC/JIT
+SDK is not bundled inside the portable ZIP. To review package sizes and
+contents without launching an executable, run
+`python nt/zig/package-inventory.py <installed-dir-or-zip> --manifest files.tsv`.
+Upstream's exact feature mix varies with its SDK and
 configure flags; this profile is a starting point, not a claim of exact parity.
 
 Use the same upstream source commit, Windows host, feature configuration and
