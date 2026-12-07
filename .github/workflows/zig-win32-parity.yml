@@ -61,7 +61,17 @@ jobs:
           dest="$(cygpath -u "$RUNNER_TEMP")/parity-reference"
           mkdir -p "$dest"
           editor="$(cygpath -u "$RUNNER_TEMP")/upstream-emacs/bin/emacs.exe"
-          "$editor" -Q --batch -l "$(cygpath -m "$PWD/zig-source/nt/zig/windows-capabilities.el")" | tee "$dest/upstream.txt"
+          probe="$(cygpath -m "$PWD/zig-source/nt/zig/windows-capabilities.el")"
+          "$editor" -Q --batch -l "$probe" | tee "$dest/upstream-stock.txt"
+          if grep -Fqx 'image-tiff=no' <(tr -d '\r' < "$dest/upstream-stock.txt"); then
+            # This upstream revision knows only libtiff-5.dll and older names.
+            # Probe the same executable with the SDK's DLL name; keep the stock result.
+            "$editor" -Q --batch \
+              --eval '(push "libtiff-6.dll" (cdr (assq (quote tiff) dynamic-library-alist)))' \
+              -l "$probe" | tee "$dest/upstream.txt"
+          else
+            cp "$dest/upstream-stock.txt" "$dest/upstream.txt"
+          fi
           pacman -Q > "$dest/msys2-packages.txt"
       - name: Inventory the upstream install tree (SDK DLLs remain external)
         shell: pwsh
@@ -183,4 +193,8 @@ jobs:
             throw 'Windows capabilities differ (<= upstream, => Zig)'
           }
           $reference
+          $stock = @(Get-Content -LiteralPath 'upstream-capabilities/upstream-stock.txt')
+          if ('image-tiff=no' -cin $stock) {
+            Write-Output 'Stock upstream did not find TIFF with GDI+ disabled; the comparison used its current SDK DLL name (libtiff-6.dll).'
+          }
           Write-Output 'Windows feature and capability snapshots match.'

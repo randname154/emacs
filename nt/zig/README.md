@@ -111,6 +111,12 @@ remaining bundled native Lisp, not only the preloads. The separate GCC/JIT
 SDK is not bundled inside the portable ZIP. To review package sizes and
 contents without launching an executable, run
 `python nt/zig/package-inventory.py <installed-dir-or-zip> --manifest files.tsv`.
+The bundled TIFF library is named `libtiff-6.dll`. This upstream revision
+only lists the older filenames in its Windows DLL lookup table. The isolated
+CI records the stock result and also probes that same upstream executable with
+the current filename registered for the probe only. The Zig package must find
+its bundled DLL without this override and with GDI+ disabled.
+
 Upstream's exact feature mix varies with its SDK and
 configure flags; this profile is a starting point, not a claim of exact parity.
 
