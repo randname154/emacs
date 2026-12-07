@@ -1,0 +1,144 @@
+name: Compare native Zig with upstream Windows Emacs
+on:
+  push:
+    branches: [zig-win32-master]
+permissions:
+  contents: read
+env:
+  EMACS_UPSTREAM: 8cf6961d42f66a0a20648ea915b542e458b424d8
+jobs:
+  upstream-reference:
+    # One-off comparison: never install MSYS2 on normal branch pushes.
+    if: contains(github.event.head_commit.message, '[emacs32-parity]')
+    runs-on: windows-2022
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: zig-source
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: emacs-mirror/emacs
+          ref: ${{ env.EMACS_UPSTREAM }}
+          path: upstream
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            autoconf automake make texinfo git grep gawk sed diffutils findutils patch gzip
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-xpm-nox mingw-w64-ucrt-x86_64-gmp mingw-w64-ucrt-x86_64-gnutls
+            mingw-w64-ucrt-x86_64-libtiff mingw-w64-ucrt-x86_64-giflib mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-libwebp
+            mingw-w64-ucrt-x86_64-lcms2 mingw-w64-ucrt-x86_64-libxml2 mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-harfbuzz mingw-w64-ucrt-x86_64-libgccjit mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-tree-sitter
+      - name: Build unmodified Emacs with upstream Autotools
+        shell: msys2 {0}
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EMACS_UPSTREAM"
+          prefix="$(cygpath -u "$RUNNER_TEMP")/upstream-emacs"
+          bash ./autogen.sh
+          ./configure --prefix="$prefix" --without-dbus --with-native-compilation=yes
+          make -j4
+          make install
+      - name: Record upstream capabilities
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          dest="$(cygpath -u "$RUNNER_TEMP")/parity-reference"
+          mkdir -p "$dest"
+          editor="$(cygpath -u "$RUNNER_TEMP")/upstream-emacs/bin/emacs.exe"
+          "$editor" -Q --batch -l "$(cygpath -m "$PWD/zig-source/nt/zig/windows-capabilities.el")" | tee "$dest/upstream.txt"
+          pacman -Q > "$dest/msys2-packages.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: upstream-capabilities
+          path: ${{ runner.temp }}/parity-reference
+          if-no-files-found: error
+          retention-days: 14
+  zig-candidate:
+    if: contains(github.event.head_commit.message, '[emacs32-parity]')
+    runs-on: windows-2022
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Zig
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $archive = Join-Path $env:RUNNER_TEMP 'zig.zip'
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428') { throw 'SHA-256 mismatch: Zig' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          "EMACS_ZIG_DIR=$(Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.0')" >> $env:GITHUB_ENV
+      - name: Build the full-feature package with no MSYS2 on PATH
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          $prefix = Join-Path $env:RUNNER_TEMP 'zig-full'
+          zig build package-win32 win32-jit-sdk -Dprofile=upstream -Doptimize=ReleaseSafe -Dlive-build-output=true --prefix $prefix --summary all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Probe the relocated portable package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = Join-Path $env:RUNNER_TEMP 'zig-full'
+          $dest = Join-Path $env:RUNNER_TEMP 'relocated Zig Emacs'
+          $portable = @(Get-ChildItem -LiteralPath $prefix -Filter 'emacs-*-x86_64-windows.zip')
+          if ($portable.Count -ne 1) { throw 'Expected a single portable ZIP' }
+          Expand-Archive -LiteralPath $portable[0].FullName -DestinationPath $dest
+          $editor = Join-Path $dest 'bin/emacs.exe'
+          $env:Path = $env:EMACS_ZIG_DIR
+          $env:EMACS_ZIG_TEST_NATIVE_MODE = 'preload'
+          & $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/native-bundle-smoke.el')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $jit = Join-Path $prefix 'jit-sdk/bin'
+          $env:Path = "$jit;$env:EMACS_ZIG_DIR"
+          $result = @(& $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/windows-capabilities.el'))
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'zig-capabilities.txt')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zig-capabilities
+          path: ${{ runner.temp }}/zig-capabilities.txt
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: emacs-32-full-windows-x64
+          path: ${{ runner.temp }}/zig-full/emacs-*-x86_64-windows.zip
+          if-no-files-found: error
+          compression-level: 1
+  compare:
+    needs: [upstream-reference, zig-candidate]
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: '*capabilities'
+      - name: Require working dependencies and compare capability snapshots
+        shell: pwsh
+        run: |
+          $reference = @(Get-Content -LiteralPath 'upstream-capabilities/upstream.txt')
+          $candidate = @(Get-Content -LiteralPath 'zig-capabilities/zig-capabilities.txt')
+          foreach ($feature in 'gnutls', 'lcms2', 'libxml2', 'sqlite', 'sqlite-extension-api', 'treesit', 'zlib', 'native-lisp', 'threads', 'modules', 'file-watch', 'ime-api') {
+            if ("$feature=yes" -cnotin $reference) { throw "Upstream reference failed to provide $feature" }
+          }
+          $diff = Compare-Object -ReferenceObject $reference -DifferenceObject $candidate -CaseSensitive
+          if ($diff) {
+            $diff | Format-Table -AutoSize
+            throw 'Windows capabilities differ (<= upstream, => Zig)'
+          }
+          $reference
+          Write-Output 'Windows feature and capability snapshots match.'

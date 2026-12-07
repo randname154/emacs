@@ -24,6 +24,7 @@
                  (native-lisp . native-comp-available-p)
                  (directwrite . w32-dwrite-available)))
   (emacs-zig-capability (car entry) (cdr entry)))
+(emacs-zig-capability 'sqlite-extension-api (lambda () (fboundp 'sqlite-load-extension)))
 (emacs-zig-capability 'modules (lambda () (equal module-file-suffix ".dll")))
 (emacs-zig-capability 'threads (lambda () (eq (thread-join (make-thread (lambda () 'ok))) 'ok)))
 (emacs-zig-capability 'ime-api (lambda () (and (fboundp 'w32-get-ime-open-status)
