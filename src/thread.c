@@ -20,6 +20,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <config.h>
 #include <setjmp.h>
 #include "lisp.h"
+#include "emacs-tracy.h"
 #include "character.h"
 #include "buffer.h"
 #include "process.h"
@@ -656,7 +657,9 @@ thread_select (select_func *func, int max_fds, fd_set *rfds,
 #if defined HAVE_ANDROID && !defined ANDROID_STUBIFY
   android_before_select ();
 #endif /* HAVE_ANDROID && !defined ANDROID_STUBIFY */
+  EMACS_TRACY_BEGIN (tracy_select, "Wait for input / process I/O", false);
   flush_stack_call_func (really_call_select, &sa);
+  EMACS_TRACY_END (tracy_select);
   return sa.result;
 }
 

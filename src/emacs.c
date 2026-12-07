@@ -32,6 +32,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 
 #define MAIN_PROGRAM
 #include "lisp.h"
+#include "emacs-tracy.h"
 #include "sysstdio.h"
 
 #ifdef HAVE_ANDROID
@@ -2604,6 +2605,10 @@ android_emacs_init (int argc, char **argv, char *dump_file)
 
   initialized = true;
 
+#ifdef EMACS_TRACY
+  if (!dump_mode)
+    emacs_tracy_init ();
+#endif
   if (dump_mode)
     Vdump_mode = build_string (dump_mode);
 

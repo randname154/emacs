@@ -3641,6 +3641,10 @@ union specbinding
     struct {
       ENUM_BF (specbind_tag) kind : CHAR_BIT;
       bool_bf debug_on_exit : 1;
+#ifdef EMACS_TRACY
+      /* In existing alignment padding (Windows x64).  */
+      uint32_t tracy_token;
+#endif
       Lisp_Object function;
       Lisp_Object *args;
       ptrdiff_t nargs;
@@ -3771,6 +3775,29 @@ grow_specpdl (void)
     grow_specpdl_allocation ();
 }
 
+#ifdef EMACS_TRACY
+extern bool emacs_tracy_lisp_enabled;
+extern uint32_t emacs_tracy_lisp_enter (void);
+extern void emacs_tracy_lisp_leave (uint32_t, Lisp_Object);
+static_assert (offsetof (union specbinding, bt.function) == 8);
+#endif
+
+INLINE void
+finish_backtrace (union specbinding *pdl)
+{
+#ifdef EMACS_TRACY
+  if (pdl->bt.tracy_token)
+    emacs_tracy_lisp_leave (pdl->bt.tracy_token, pdl->bt.function);
+#endif
+}
+
+INLINE void
+pop_backtrace (void)
+{
+  --specpdl_ptr;
+  finish_backtrace (specpdl_ptr);
+}
+
 INLINE specpdl_ref
 record_in_backtrace (Lisp_Object function, Lisp_Object *args, ptrdiff_t nargs)
 {
@@ -3782,6 +3809,10 @@ record_in_backtrace (Lisp_Object function, Lisp_Object *args, ptrdiff_t nargs)
   specpdl_ptr->bt.function = function;
   specpdl_ptr->bt.args = args;
   specpdl_ptr->bt.nargs = nargs;
+#ifdef EMACS_TRACY
+  specpdl_ptr->bt.tracy_token
+    = emacs_tracy_lisp_enabled ? emacs_tracy_lisp_enter () : 0;
+#endif
   grow_specpdl ();
 
   return count;

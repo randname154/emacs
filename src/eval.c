@@ -2697,7 +2697,7 @@ eval_sub (Lisp_Object form)
 	  if (backtrace_debug_on_exit (specpdl_ref_to_ptr (count)))
 	    val = call_debugger (list2 (Qexit, val));
 	  SAFE_FREE ();
-	  specpdl_ptr--;
+	  pop_backtrace ();
 	  return val;
 	}
       else
@@ -2815,7 +2815,7 @@ eval_sub (Lisp_Object form)
   lisp_eval_depth--;
   if (backtrace_debug_on_exit (specpdl_ref_to_ptr (count)))
     val = call_debugger (list2 (Qexit, val));
-  specpdl_ptr--;
+  pop_backtrace ();
 
   return val;
 }
@@ -3233,7 +3233,7 @@ usage: (funcall FUNCTION &rest ARGUMENTS)  */)
   lisp_eval_depth--;
   if (backtrace_debug_on_exit (specpdl_ref_to_ptr (count)))
     val = call_debugger (list2 (Qexit, val));
-  specpdl_ptr--;
+  pop_backtrace ();
   return val;
 }
 
@@ -3357,7 +3357,7 @@ apply_lambda (Lisp_Object fun, Lisp_Object args, specpdl_ref count)
   if (backtrace_debug_on_exit (specpdl_ref_to_ptr (count)))
     tem = call_debugger (list2 (Qexit, tem));
   SAFE_FREE ();
-  specpdl_ptr--;
+  pop_backtrace ();
   return tem;
 }
 
@@ -3855,6 +3855,8 @@ do_one_unbind (union specbinding *this_binding, bool unwinding,
 			      this_binding->unwind_excursion.window);
       break;
     case SPECPDL_BACKTRACE:
+      finish_backtrace (this_binding);
+      break;
     case SPECPDL_NOP:
       break;
 #ifdef HAVE_MODULES

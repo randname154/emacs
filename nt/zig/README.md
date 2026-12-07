@@ -223,3 +223,47 @@ it through `-Ddeps-prefix`. For on-demand compilation with an installed
 editor, put that toolchain's `bin/` on the runtime PATH. Zig builds Emacs
 itself; GCC/libgccjit still compiles Lisp. Non-Windows backends are not
 implemented by this Zig graph.
+
+### Optional Tracy profiling
+
+```powershell
+zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe
+$env:EMACS_TRACY = '1'
+$env:EMACS_TRACY_LISP_TRACE = "$PWD\lisp-trace.tsv" # optional, independently enabled
+.\zig-out\bin\runemacs.exe -Q
+```
+
+Tracy 0.14.1 is built statically by Zig from a SHA-256-pinned source archive.
+Use `-Dtracy-archive=<absolute file>` to build offline with the same archive.
+Ordinary builds do not compile or link a profiler. Even in an instrumented
+build, the client and its additional heartbeat thread start only with
+`EMACS_TRACY=1`. The client listens on localhost only, does not broadcast
+discovery, and does not collect OS call stacks.
+
+Connect the Tracy 0.14.1 viewer to localhost. The main thread shows key
+sequence handling, pre/post-command hooks, command dispatch, redisplay, GC
+and the input/process I/O wait. The independent 60 Hz heartbeat is a
+reference grid, **not** the editor's actual frame rate. It uses monotonic
+deadlines and skips missed ticks, rather than emitting a burst of late
+markers. It plots the age of instrumented main-thread work and flags spans
+above 16.67 ms observed on a tick; an explicit select wait suspends the
+busy clock. Compare the plot with the zones: this is a stall indicator for
+covered editor work, not a measure of every interval the OS descheduled
+the main thread.
+
+The separately enabled Lisp recorder reuses the main thread's existing
+`specpdl` backtrace frames, including returns, throws and errors. A call
+takes two QPC reads and writes to fixed-size storage; no per-call heap
+allocation, hash lookup, or file I/O. It retains 65,536 completed intervals:
+older intervals are overwritten and the output reports this. Symbol names
+are copied (up to 64 bytes); anonymous functions are marked and object
+pointers are never retained. Direct/native calls and inlined operations
+that do not create an Emacs backtrace frame are not covered.
+
+On normal exit, the raw capture is written to the requested file. It is
+separate from the live Tracy stream: dynamic Tracy zone text/names would
+allocate in the Lisp hot path. Convert it for Perfetto/Chrome Trace with:
+
+```powershell
+python nt/zig/tracy-lisp-trace.py lisp-trace.tsv lisp-trace.json
+```

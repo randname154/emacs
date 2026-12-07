@@ -23,6 +23,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <sys/stat.h>
 
 #include "lisp.h"
+#include "emacs-tracy.h"
 #include "coding.h"
 #include "termchar.h"
 #include "termopts.h"
@@ -1421,8 +1422,10 @@ command_loop_1 (void)
       /* Read next key sequence; i gets its length.  */
       raw_keybuf_count = 0;
       Lisp_Object keybuf[READ_KEY_ELTS];
+      EMACS_TRACY_BEGIN (tracy_keys, "Read key sequence", true);
       int i = read_key_sequence (keybuf, Qnil, false, true, true, false,
 				 false);
+      EMACS_TRACY_END (tracy_keys);
 
       /* A filter may have run while we were reading the input.  */
       if (! FRAME_LIVE_P (XFRAME (selected_frame)))
@@ -1506,9 +1509,12 @@ command_loop_1 (void)
       Vthis_command = cmd;
       Vreal_this_command = cmd;
 
+      EMACS_TRACY_BEGIN (tracy_pre, "Pre-command hook", true);
       safe_run_hooks_maybe_narrowed (Qpre_command_hook,
 				     XWINDOW (selected_window));
+      EMACS_TRACY_END (tracy_pre);
 
+      EMACS_TRACY_BEGIN (tracy_command, "Execute command", true);
       if (NILP (Vthis_command))
 	/* nil means key is undefined.  */
 	call0 (Qundefined);
@@ -1555,13 +1561,17 @@ command_loop_1 (void)
             unbind_to (scount, Qnil);
 #endif
           }
+      EMACS_TRACY_END (tracy_command);
+
       /* Restore last PT position value, possibly clobbered by
          recursive-edit invoked by the command we just executed.  */
       last_point_position = last_pt;
       kset_last_prefix_arg (current_kboard, Vcurrent_prefix_arg);
 
+      EMACS_TRACY_BEGIN (tracy_post, "Post-command hook", true);
       safe_run_hooks_maybe_narrowed (Qpost_command_hook,
 				     XWINDOW (selected_window));
+      EMACS_TRACY_END (tracy_post);
 
       /* If displaying a message, resize the echo area window to fit
 	 that message's size exactly.  Do this only if the echo area

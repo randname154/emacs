@@ -471,6 +471,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <math.h>
 
 #include "lisp.h"
+#include "emacs-tracy.h"
 #include "atimer.h"
 #include "composite.h"
 #include "keyboard.h"
@@ -17455,6 +17456,7 @@ redisplay_internal (void)
   specbind (Qinhibit_free_realized_faces, Qnil);
 
   /* Record this function, so it appears on the profiler's backtraces.  */
+  EMACS_TRACY_BEGIN (tracy_redisplay, "Redisplay", true);
   record_in_backtrace (Qredisplay_internal_xC_functionx, 0, 0);
 
   FOR_EACH_FRAME (tail, frame)

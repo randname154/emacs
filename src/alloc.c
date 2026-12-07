@@ -34,6 +34,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #endif
 
 #include "lisp.h"
+#include "emacs-tracy.h"
 #include "bignum.h"
 #include "dispextern.h"
 #include "intervals.h"
@@ -5705,6 +5706,7 @@ garbage_collect (void)
   eassert(mark_stack_empty_p ());
 
   /* Record this function, so it appears on the profiler's backtraces.  */
+  EMACS_TRACY_BEGIN (tracy_gc, "Garbage collection", true);
   record_in_backtrace (QAutomatic_GC, 0, 0);
 
   /* Don't keep undo information around forever.

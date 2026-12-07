@@ -1,0 +1,60 @@
+name: Native Zig Tracy profiler
+on:
+  push:
+    branches: [zig-win32-tracy]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install pinned Zig without MSYS2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'zig-0.17.0.zip'
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428') {
+            throw 'Zig archive SHA-256 mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          "EMACS_ZIG_DIR=$(Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.0')" >> $env:GITHUB_ENV
+      - name: Build instrumented portable Emacs
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          zig build package-win32 -Dwith-tracy=true -Dinfo=false -Doptimize=ReleaseSafe -Dlive-build-output=true --summary all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run disabled, Lisp-only and Tracy-enabled smoke tests from extracted ZIP
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = @(Get-ChildItem -LiteralPath zig-out -Filter 'emacs-*-x86_64-windows.zip')
+          if ($zip.Count -ne 1) { throw 'Expected instrumented portable ZIP' }
+          $dest = Join-Path $env:RUNNER_TEMP 'relocated Tracy editor'
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $dest
+          $editor = Join-Path $dest 'bin/emacs.exe'
+          $trace = Join-Path $env:RUNNER_TEMP 'lisp trace.tsv'
+          Remove-Item Env:EMACS_TRACY, Env:EMACS_TRACY_LISP_TRACE -ErrorAction SilentlyContinue
+          & $editor -Q --batch -l nt/zig/tracy-smoke.el
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:EMACS_TRACY_LISP_TRACE = $trace
+          & $editor -Q --batch -l nt/zig/tracy-smoke.el
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python nt/zig/tracy-lisp-trace.py $trace "$trace.json" --check-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:EMACS_TRACY = '1'
+          & $editor -Q --batch -l nt/zig/tracy-smoke.el --eval '(sleep-for 0.1)'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python nt/zig/tracy-lisp-trace.py $trace "$trace.json" --check-smoke --check-heartbeat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: emacs-32-tracy-windows-x64
+          path: zig-out/emacs-*-x86_64-windows.zip
+          if-no-files-found: error
+          compression-level: 1

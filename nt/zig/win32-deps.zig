@@ -153,6 +153,20 @@ fn unpackTool(b: *Build) *Build.Step.Compile {
     });
 }
 
+/// Source-only archive with the same digest check for an offline mirror.
+pub fn pinnedSource(b: *Build, root: []const u8, url: []const u8, sha256: []const u8, local: ?[]const u8) Path {
+    const tool = unpackTool(b);
+    if (local) |file| {
+        if (!std.fs.path.isAbsolute(file)) @panic("source archive location must be absolute");
+        const run = b.addRunArtifact(tool);
+        const archive = run.addOutputDirectoryArg(root);
+        run.addArgs(&.{ "source", "offline", root, sha256 });
+        run.addFileArg(.{ .cwd_relative = file });
+        return archive.path(b, root);
+    }
+    return sourceArchive(b, tool, false, root, url, sha256);
+}
+
 fn sourceArchive(b: *Build, unpack: *Build.Step.Compile, live_output: bool, root: []const u8, url: []const u8, sha256: []const u8) Path {
     const run = b.addRunArtifact(unpack);
     if (live_output) run.stdio = .inherit;

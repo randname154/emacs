@@ -450,6 +450,8 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     module.addIncludePath(headers.getDirectory());
     module.addConfigHeader(paths);
     module.addCMacro("emacs", "1");
+    if (b.option(bool, "with-tracy", "Compile the optional Tracy profiler client") orelse false)
+        @import("nt/zig/tracy.zig").add(b, module);
     module.addCSourceFiles(.{
         .root = b.path("src"),
         .files = all_sources.items,
