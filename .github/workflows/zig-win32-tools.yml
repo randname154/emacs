@@ -61,13 +61,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $config = Join-Path $prefix 'build-config/config.h'
           $defaults = Get-Content -Raw -LiteralPath $config
-          foreach ($macro in 'HAVE_MODULES', 'THREADS_ENABLED', 'HAVE_W32NOTIFY', 'HAVE_NATIVE_IMAGE_API', 'HAVE_SOUND') {
+          foreach ($macro in 'HAVE_MODULES', 'THREADS_ENABLED', 'HAVE_ACL_SET_FILE', 'HAVE_W32NOTIFY', 'HAVE_NATIVE_IMAGE_API', 'HAVE_SOUND') {
             if ($defaults -notmatch "(?m)^#define ${macro} 1\r?$") { throw "Missing default: $macro" }
           }
-          zig build win32-config -Dinfo=false -Dwith-modules=false -Dwith-threads=false -Dwith-file-notification=no -Dwith-native-image-api=false -Dwith-sound=false --prefix $prefix
+          zig build win32-config -Dinfo=false -Dwith-modules=false -Dwith-threads=false -Denable-acl=false -Dwith-file-notification=no -Dwith-native-image-api=false -Dwith-sound=false --prefix $prefix
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $disabled = Get-Content -Raw -LiteralPath $config
-          foreach ($macro in 'HAVE_MODULES', 'THREADS_ENABLED', 'HAVE_W32NOTIFY', 'HAVE_NATIVE_IMAGE_API', 'HAVE_SOUND') {
+          foreach ($macro in 'HAVE_MODULES', 'THREADS_ENABLED', 'HAVE_ACL_SET_FILE', 'HAVE_W32NOTIFY', 'HAVE_NATIVE_IMAGE_API', 'HAVE_SOUND') {
             if ($disabled -match "(?m)^#define ${macro} 1\r?$") { throw "Disabled macro leaked: $macro" }
           }
           zig build win32-config -Dinfo=false -Dprofile=upstream --prefix $prefix

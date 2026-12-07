@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'subr-x)
+(require 'image)
 (require 'treesit)
 
 (defun emacs-zig-capability (name predicate)
@@ -40,3 +41,17 @@
            (file-notify-valid-p watch))
        (when watch (file-notify-rm-watch watch))
        (delete-directory directory)))))
+(emacs-zig-capability 'file-acl
+ (lambda ()
+   (let ((file (make-temp-file "emacs-file-acl-")))
+     (unwind-protect
+         (let ((acl (file-acl file)))
+           (and (stringp acl) (not (string-empty-p acl))
+                (set-file-acl file acl)
+                (equal (file-acl file) acl)))
+       (delete-file file)))))
+;; Do not let GDI+ mask a missing optional image DLL.
+(let ((w32-use-native-image-API nil))
+  (dolist (type '(gif jpeg png svg tiff webp xpm))
+    (emacs-zig-capability (format "image-%s" type)
+                          (lambda () (image-type-available-p type)))))

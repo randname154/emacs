@@ -57,7 +57,7 @@ acceptance test.
 Zig emits the editor's `config.h` from the selected target and build
 options. There is no frozen minimal editor config. Native features that
 need no third-party SDK (Lisp threads, dynamic modules, Windows file
-notifications, native image decoding and audio) are on by default and
+notifications, file ACLs, native image decoding and audio) are on by default and
 can be disabled explicitly. Win32 toolkit scroll bars are mandatory
 as in upstream. Use `-Denable-checking=true` for internal assertions. `zig build win32-config`
 writes the generated header to `zig-out/build-config/config.h` without
@@ -177,6 +177,7 @@ files under `share/licenses/` are installed when present.
 | `--with-png`, `--with-jpeg`, `--with-gif`, `--with-tiff`, `--with-webp` | Same names with the `-D` prefix |
 | `--with-harfbuzz`, `--with-rsvg`, `--with-xpm` | Same names with the `-D` prefix |
 | `--with-sound=yes` | `-Dwith-sound=true` (Windows native audio) |
+| `--disable-acl` | `-Denable-acl=false` disables the Windows ACL API |
 | `--with-modules`, `--with-threads` | `-Dwith-modules`, `-Dwith-threads` |
 | `--with-file-notification=w32` | `-Dwith-file-notification=w32` |
 | `--with-native-image-api`, `--with-small-ja-dic` | Same names with the `-D` prefix |

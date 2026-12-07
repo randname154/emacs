@@ -25,7 +25,7 @@
                     "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"))
   (error "Emacs master Windows DirectWrite or SHA-3 support is missing"))
 (let ((features (split-string system-configuration-features)))
-  (dolist (feature '("MODULES" "THREADS" "W32NOTIFY" "SOUND" "PDUMPER"))
+  (dolist (feature '("MODULES" "THREADS" "W32NOTIFY" "SOUND" "PDUMPER" "ACL"))
     (unless (member feature features)
       (error "Default Windows feature missing: %s" feature)))
   (dolist (feature '("ZLIB" "GNUTLS" "SQLITE3" "TREE_SITTER" "NATIVE_COMP"))

@@ -40,7 +40,6 @@ pub const windows_emacs = [_]Define{
     .{ .name = "TERM_HEADER", .value = "\"w32term.h\"" },
     .{ .name = "USABLE_FIONREAD", .value = "1" },
     .{ .name = "USER_FULL_NAME", .value = "pw->pw_gecos" },
-    .{ .name = "USE_ACL", .value = "0" },
     .{ .name = "USE_MMAP_FOR_BUFFERS", .value = "1" },
     .{ .name = "WINDOWSNT", .value = "1" },
     .{ .name = "subprocesses", .value = "1" },

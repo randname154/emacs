@@ -41,7 +41,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-librsvg mingw-w64-ucrt-x86_64-libwebp
             mingw-w64-ucrt-x86_64-lcms2 mingw-w64-ucrt-x86_64-libxml2 mingw-w64-ucrt-x86_64-zlib
             mingw-w64-ucrt-x86_64-harfbuzz mingw-w64-ucrt-x86_64-libgccjit mingw-w64-ucrt-x86_64-sqlite3
-            mingw-w64-ucrt-x86_64-tree-sitter
+            mingw-w64-ucrt-x86_64-libtree-sitter
       - name: Build unmodified Emacs with upstream Autotools
         shell: msys2 {0}
         working-directory: upstream
@@ -122,7 +122,7 @@ jobs:
           try {
             $standalone = @(& $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/windows-capabilities.el'))
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            foreach ($feature in 'gnutls', 'lcms2', 'libxml2', 'sqlite', 'treesit', 'zlib') {
+            foreach ($feature in 'gnutls', 'lcms2', 'libxml2', 'sqlite', 'treesit', 'zlib', 'image-gif', 'image-jpeg', 'image-png', 'image-svg', 'image-tiff', 'image-webp', 'image-xpm', 'file-acl') {
               if ("$feature=yes" -cnotin $standalone) { throw "Bundled DLL not usable without an SDK: $feature" }
             }
           } finally {
@@ -174,7 +174,7 @@ jobs:
         run: |
           $reference = @(Get-Content -LiteralPath 'upstream-capabilities/upstream.txt')
           $candidate = @(Get-Content -LiteralPath 'zig-capabilities/zig-capabilities.txt')
-          foreach ($feature in 'gnutls', 'lcms2', 'libxml2', 'sqlite', 'sqlite-extension-api', 'treesit', 'zlib', 'native-lisp', 'threads', 'modules', 'file-watch', 'ime-api') {
+          foreach ($feature in 'gnutls', 'lcms2', 'libxml2', 'sqlite', 'sqlite-extension-api', 'treesit', 'zlib', 'native-lisp', 'threads', 'modules', 'file-watch', 'file-acl', 'ime-api', 'image-gif', 'image-jpeg', 'image-png', 'image-svg', 'image-tiff', 'image-webp', 'image-xpm') {
             if ("$feature=yes" -cnotin $reference) { throw "Upstream reference failed to provide $feature" }
           }
           $diff = Compare-Object -ReferenceObject $reference -DifferenceObject $candidate -CaseSensitive

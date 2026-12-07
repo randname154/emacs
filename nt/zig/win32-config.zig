@@ -34,6 +34,14 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, options: Options, ve
 
     // Declare optional editor features solely here, not in per-file -D flags.
     // Keep the summary tokens aligned with configure.ac.
+    h.record("enable-acl", if (options.acl) "true" else "false");
+    h.define("USE_ACL", if (options.acl) "1" else "0");
+    // As in nt/mingw-cfg.site, the editor gets these from w32.c.
+    if (options.acl) {
+        h.summary("ACL");
+        for ([_][]const u8{ "HAVE_SYS_ACL_H", "HAVE_ACL_GET_FILE", "HAVE_ACL_SET_FILE", "HAVE_ACL_FREE", "HAVE_ACL_FROM_TEXT", "HAVE_ACL_ENTRIES" }) |macro|
+            h.define(macro, "1");
+    }
     for (win32.Library.all) |library| {
         const spec = library.spec();
         h.feature(options.libraries.contains(library), library.flagName(), spec.summary, spec.macros);
