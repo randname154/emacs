@@ -859,9 +859,10 @@ _GL_WARN_ON_USE (memmem, "memmem is unportable and often quadratic - "
 #endif
 
 /* Copy N bytes of SRC to DEST, return pointer to bytes after the
-   last written byte.  */
+   last written byte.  External MinGW SDKs may inline a fortified
+   __mempcpy_chk that is absent from Zig's CRT; use Gnulib's replacement.  */
 #if 1
-# if 0
+# if 1
 #  if !(defined __cplusplus && defined GNULIB_NAMESPACE)
 #   undef mempcpy
 #   define mempcpy rpl_mempcpy

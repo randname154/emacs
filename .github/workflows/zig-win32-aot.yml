@@ -1,10 +1,14 @@
 name: Native Windows bundled Lisp compilation
 on:
+  push:
+    branches: [zig-win32-master]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   windows-native-lisp:
+    # Dependency downloads are opt-in for this master migration's CI runs.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emacs32-ci]')
     runs-on: windows-2022
     timeout-minutes: 100
     strategy:

@@ -70,7 +70,6 @@ pub const windows_shims = [_]Define{
     .{ .name = "HAVE_LANGINFO__NL_PAPER_WIDTH", .value = "1" },
     .{ .name = "HAVE_LCHMOD", .value = "1" },
     .{ .name = "HAVE_LSTAT", .value = "1" },
-    .{ .name = "HAVE_MEMPCPY", .value = "1" },
     .{ .name = "HAVE_PIPE2", .value = "1" },
     .{ .name = "HAVE_PSELECT", .value = "1" },
     .{ .name = "HAVE_PTHREAD_SETNAME_NP", .value = "1" },
