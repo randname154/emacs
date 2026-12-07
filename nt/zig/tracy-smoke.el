@@ -10,17 +10,6 @@
     (error "non-local throw"))
   (condition-case nil (tracy-test-error) (error nil))
   (unless (eq (tracy-test-after) 'after) (error "call after unwind")))
-(tracy-test-root)
-;; Exercise both byte-code call return paths: closure-to-closure and subr.
-(defun tracy-test-bytecode-leaf () 'bytecode-ok)
-(defun tracy-test-bytecode ()
-  (prog1 (tracy-test-bytecode-leaf) (symbol-value 'noninteractive)))
-(byte-compile 'tracy-test-bytecode-leaf)
-(byte-compile 'tracy-test-bytecode)
-(unless (eq (tracy-test-bytecode) 'bytecode-ok)
-  (error "byte-code call"))
-(princ "Lisp tracing smoke test completed\n")
-
 (defun tracy-test-busy-command ()
   (interactive)
   (let ((end (+ (float-time) 0.15)))
@@ -33,3 +22,16 @@
     (define-key map (kbd "<f9>") #'tracy-test-busy-command)
     (let ((overriding-local-map map))
       (execute-kbd-macro (kbd "<f9>")))))
+
+;; Check only fresh events, after the stress command can wrap the ring.
+(require 'bytecomp)
+(tracy-test-root)
+;; Exercise both byte-code call return paths: closure-to-closure and subr.
+(defun tracy-test-bytecode-leaf () 'bytecode-ok)
+(defun tracy-test-bytecode ()
+  (prog1 (tracy-test-bytecode-leaf) (symbol-value 'noninteractive)))
+(byte-compile 'tracy-test-bytecode-leaf)
+(byte-compile 'tracy-test-bytecode)
+(unless (eq (tracy-test-bytecode) 'bytecode-ok)
+  (error "byte-code call"))
+(princ "Lisp tracing smoke test completed\n")
