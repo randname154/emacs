@@ -29,7 +29,12 @@ pub fn main(init: std.process.Init) !void {
     defer walk.deinit();
     while (try walk.next(io)) |entry| {
         const name = entry.basename;
-        if (entry.kind != .file or !(std.mem.endsWith(u8, name, ".texi") or
+        if (entry.kind != .file) continue;
+        const intro_asset = eq(u8, std.fs.path.dirname(entry.path) orelse "", "lispintro") and
+            (std.mem.endsWith(u8, name, ".txt") or std.mem.endsWith(u8, name, ".png"));
+        if (intro_asset)
+            try upstream.copyFile(entry.path, target, try std.fs.path.join(a, &.{ "info", name }), io, .{});
+        if (!(intro_asset or std.mem.endsWith(u8, name, ".texi") or
             std.mem.endsWith(u8, name, ".org") or eq(u8, name, "emacsver.texi.in") or
             std.mem.startsWith(u8, name, "elisp_type_hierarchy.")))
             continue;
@@ -53,10 +58,11 @@ pub fn main(init: std.process.Init) !void {
     }
     var dir: std.Io.Writer.Allocating = .init(a);
     try dir.writer.writeAll("This is the top of the INFO tree.\n\n\x1f\nFile: dir, Node: Top, This is the top of the INFO tree\n\n* Menu:\n");
-    const common = "auth autotype bovine calc ccmode cl dbus dired-x ebrowse ede ediff edt efaq efaq-w32 eglot eieio emacs-gnutls emacs-mime epa erc ert eshell eudc eww flymake forms gnus htmlfontify idlwave ido info mairix-el message mh-e modus-themes newsticker nxml-mode octave-mode org pcl-cvs pgg rcirc reftex remember sasl sc semantic ses sieve smtpmail speedbar srecode todo-mode tramp transient url use-package vhdl-mode vip viper vtable widget wisent woman";
-    const rules = "emacs eintr elisp " ++ common;
-    var manuals = std.mem.tokenizeScalar(u8, rules, ' ');
-    while (manuals.next()) |name| {
+    // Consume the upstream manifest as data; do not run Make.  efaq-w32
+    // is the additional Windows target in doc/misc/Makefile.in.
+    const manifest = try upstream.readFileAlloc(io, "translations/default/misc/info_common.mk", a, .limited(64 << 10));
+    const misc = try parseInfoCommon(a, manifest);
+    for (try std.mem.concat(a, []const u8, &.{ &.{ "emacs", "eintr", "elisp" }, misc, &.{"efaq-w32"} })) |name| {
         const sub: []const u8 = if (eq(u8, name, "emacs")) "emacs" else if (eq(u8, name, "eintr")) "lispintro" else if (eq(u8, name, "elisp")) "lispref" else "misc";
         const title: []const u8 = if (eq(u8, name, "eintr")) "emacs-lisp-intro" else if (eq(u8, name, "ccmode")) "cc-mode" else name;
         const here = try std.fs.path.join(a, &.{ doc, sub });
@@ -83,6 +89,41 @@ pub fn main(init: std.process.Init) !void {
     try target.writeFile(io, .{ .sub_path = "info/dir", .data = dir.written() });
     for ([_][]const u8{ "elisp_type_hierarchy.jpg", "elisp_type_hierarchy.txt" }) |name|
         try src.copyFile(try std.fmt.allocPrint(a, "doc/lispref/{s}", .{name}), target, try std.fmt.allocPrint(a, "info/{s}", .{name}), io, .{});
+}
+
+fn parseInfoCommon(a: std.mem.Allocator, source: []const u8) ![][]const u8 {
+    var result: std.ArrayList([]const u8) = .empty;
+    errdefer result.deinit(a);
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    var reading = false;
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw[0 .. std.mem.indexOfScalar(u8, raw, '#') orelse raw.len], " \t\r");
+        const value = if (reading) line else blk: {
+            const eq_pos = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            if (!eq(u8, std.mem.trim(u8, line[0..eq_pos], " \t"), "INFO_COMMON")) continue;
+            reading = true;
+            break :blk std.mem.trimStart(u8, line[eq_pos + 1 ..], " \t");
+        };
+        const continued = std.mem.endsWith(u8, value, "\\");
+        var names = std.mem.tokenizeAny(u8, if (continued) value[0 .. value.len - 1] else value, " \t");
+        while (names.next()) |name| {
+            for (name) |ch|
+                if (!std.ascii.isAlphanumeric(ch) and ch != '-') return error.InvalidInfoManifest;
+            try result.append(a, name);
+        }
+        if (!continued and result.items.len != 0) return result.toOwnedSlice(a);
+    }
+    return error.InvalidInfoManifest;
+}
+
+test "read a multiline upstream Info manifest without Make" {
+    const a = std.testing.allocator;
+    const entries = try parseInfoCommon(a, "# header\r\nINFO_COMMON = ccmode viper \\\r\n\twidget woman\r\nUNRELATED = other\r\n");
+    defer a.free(entries);
+    try std.testing.expectEqual(@as(usize, 4), entries.len);
+    for (entries, [_][]const u8{ "ccmode", "viper", "widget", "woman" }) |actual, expected|
+        try std.testing.expectEqualStrings(expected, actual);
+    try std.testing.expectError(error.InvalidInfoManifest, parseInfoCommon(a, "INFO_COMMON = $(SOMETHING)\n"));
 }
 
 fn run(io: std.Io, env: *const std.process.Environ.Map, cwd: []const u8, args: []const []const u8) !void {
