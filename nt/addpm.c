@@ -57,7 +57,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <ddeml.h>
 
 #ifndef OLD_PATHS
-#include "../src/epaths.h"
+#include "epaths.h"
 #endif
 
 HDDEDATA CALLBACK DdeCallback (UINT, UINT, HCONV, HSZ, HSZ, HDDEDATA, DWORD_PTR,

@@ -92,6 +92,39 @@ Cross-compiling and inspecting a PE file is not a Windows runtime test.
 
 ## Windows `configure` options and third-party dependencies
 
+### Match a full upstream Windows configuration
+
+The default stays dependency-light. To request the native Windows feature set
+with the libraries listed in `nt/INSTALL.W64`, use:
+
+```powershell
+zig build package-win32 -Dprofile=upstream -Doptimize=ReleaseSafe
+```
+
+This enables the managed optional libraries, GMP, native Lisp preloading and
+the managed SQLite extension API. Individual switches override the profile.
+The native Lisp value `yes` is an alias for `preload` (upstream's default
+when libgccjit is available), `no` is an alias for `false`, and the existing
+`true` remains JIT-only. Upstream's exact feature mix varies with its SDK and
+configure flags; this profile is a starting point, not a claim of exact parity.
+
+Use the same upstream source commit, Windows host, feature configuration and
+DLL/toolchain availability for both installations. The comparison prints
+configuration and runtime differences and exits nonzero when they disagree:
+
+```powershell
+pwsh -NoProfile -File nt/zig/compare-windows.ps1 -Upstream C:\upstream-emacs -ZigBuild C:\zig-emacs
+```
+
+It compares the configured feature set and probes library loading, native
+compilation availability, Windows file watch registration, threads, modules,
+IME API presence and DirectWrite availability. It does not test GUI rendering,
+IME behavior, or every editor command. The package includes upstream's
+`addpm.exe` and `rcs2log`; neither is run during build or installation.
+Running `addpm.exe` explicitly can create shortcuts and write registry settings.
+
+### Detailed library switches
+
 Select libraries individually, or use `-Dwith-all=true` for the supported
 optional-library set. Explicit false switches always take precedence.
 Zig resolves enabled, version-pinned dependencies without searching
@@ -142,7 +175,7 @@ files under `share/licenses/` are installed when present.
 | `--with-file-notification=w32` | `-Dwith-file-notification=w32` |
 | `--with-native-image-api`, `--with-small-ja-dic` | Same names with the `-D` prefix |
 | `--with-libgmp` | `-Dwith-libgmp=true` replaces bundled mini-GMP with GMP (`lib/libgmp.dll.a` preferred, `lib/libgmp.a` fallback) |
-| `--with-native-compilation` | `-Dwith-native-compilation=true` enables on-demand native Lisp compilation |
+| `--with-native-compilation=yes/no/aot` | `-Dwith-native-compilation=yes/no/aot`; `true` additionally selects JIT-only |
 
 `-Dwith-modules` installs the generated `include/emacs-module.h`. The
 SQLite extension API is a separate explicit switch,

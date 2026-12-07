@@ -33,3 +33,15 @@ pub fn addResourceValues(v: Version, b: *std.Build, resource: *std.Build.Step.Co
     resource.addIdent("comma_version", b.fmt("{d},{d},{d},0", .{ v.major, v.minor, v.patch }));
     resource.addIdent("comma_space_version", b.fmt("{d}, {d}, {d}, 0", .{ v.major, v.minor, v.patch }));
 }
+
+pub fn addPaths(v: Version, b: *std.Build) *std.Build.Step.ConfigHeader {
+    const paths = b.addConfigHeader(.{
+        .style = .{ .autoconf_at = b.path("nt/epaths.nt") },
+        .include_path = "epaths.h",
+    }, .{
+        .CFG = .@"x86_64-w64-mingw32",
+        .SRC = .@"..",
+    });
+    paths.addIdent("VER", v.text);
+    return paths;
+}

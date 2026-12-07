@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const std = @import("std");
 const abi = @import("win32-abi.zig");
-const Options = @import("win32-options.zig").Options;
+const win32 = @import("win32-options.zig");
+const Options = win32.Options;
 
 pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, options: Options, version: []const u8) std.Build.LazyPath {
     const checking = b.option(bool, "enable-checking", "Enable Emacs internal assertions") orelse false;
@@ -33,14 +34,12 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, options: Options, ve
 
     // Declare optional editor features solely here, not in per-file -D flags.
     // Keep the summary tokens aligned with configure.ac.
-    h.feature(options.has("gif"), "gif", "GIF", &.{"HAVE_GIF"});
+    for (win32.Library.all) |library| {
+        const spec = library.spec();
+        h.feature(options.libraries.contains(library), library.flagName(), spec.summary, spec.macros);
+    }
     h.feature(options.system_gmp, "libgmp", "GMP", &.{ "HAVE_GMP_H", "EMACS_ZIG_SYSTEM_GMP" });
     if (options.gmp_static) h.define("GMP_STATICLIB", "1");
-    h.feature(options.has("gnutls"), "gnutls", "GNUTLS", &.{"HAVE_GNUTLS"});
-    h.feature(options.has("harfbuzz"), "harfbuzz", "HARFBUZZ", &.{"HAVE_HARFBUZZ"});
-    h.feature(options.has("jpeg"), "jpeg", "JPEG", &.{"HAVE_JPEG"});
-    h.feature(options.has("lcms2"), "lcms2", "LCMS2", &.{"HAVE_LCMS2"});
-    h.feature(options.has("xml2"), "xml2", "LIBXML2", &.{"HAVE_LIBXML2"});
     h.feature(options.modules, "modules", "MODULES", &.{"HAVE_MODULES"});
     if (options.modules) h.string("MODULES_SUFFIX", ".dll");
     h.record("with-native-compilation", @tagName(options.native_mode));
@@ -56,24 +55,16 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, options: Options, ve
         h.define("USE_FILE_NOTIFY", "1");
     }
     h.summary("PDUMPER");
-    h.feature(options.has("png"), "png", "PNG", &.{ "HAVE_PNG", "HAVE_DECL_PNG_LONGJMP" });
-    h.feature(options.has("rsvg"), "rsvg", "RSVG", &.{"HAVE_RSVG"});
     h.feature(options.sound, "sound", "SOUND", &.{"HAVE_SOUND"});
-    h.feature(options.has("sqlite3"), "sqlite3", "SQLITE3", &.{"HAVE_SQLITE3"});
     h.feature(options.threads, "threads", "THREADS", &.{"THREADS_ENABLED"});
-    h.feature(options.has("tiff"), "tiff", "TIFF", &.{"HAVE_TIFF"});
     h.define("USE_TOOLKIT_SCROLL_BARS", "1");
     h.summary("TOOLKIT_SCROLL_BARS");
-    h.feature(options.has("tree-sitter"), "tree-sitter", "TREE_SITTER", &.{"HAVE_TREE_SITTER"});
-    h.feature(options.has("webp"), "webp", "WEBP", &.{"HAVE_WEBP"});
-    h.feature(options.has("xpm"), "xpm", "XPM", &.{"HAVE_XPM"});
-    h.feature(options.has("zlib"), "zlib", "ZLIB", &.{"HAVE_ZLIB"});
     h.feature(options.native_image, "native-image-api", "", &.{"HAVE_NATIVE_IMAGE_API"});
     h.feature(options.sqlite_load_extension, "sqlite3-load-extension", "", &.{"HAVE_SQLITE3_LOAD_EXTENSION"});
     h.feature(options.small_ja_dic, "small-ja-dic", "", &.{});
     h.record("enable-checking", if (checking) "true" else "false");
     if (checking) h.define("ENABLE_CHECKING", "1");
-    h.string("EMACS_CONFIG_FEATURES", h.features.items);
+    h.string("EMACS_CONFIG_FEATURES", h.featureString());
     h.string("EMACS_CONFIG_OPTIONS", h.flags.items);
     h.append("#include \"win32-portability.h\"\n#include <conf_post.h>\n#endif /* EMACS_CONFIG_H */\n");
 
@@ -85,7 +76,7 @@ pub fn add(b: *std.Build, target: std.Build.ResolvedTarget, options: Options, ve
 const Header = struct {
     b: *std.Build,
     contents: std.ArrayList(u8) = .empty,
-    features: std.ArrayList(u8) = .empty,
+    features: std.ArrayList([]const u8) = .empty,
     flags: std.ArrayList(u8) = .empty,
 
     fn append(h: *Header, content: []const u8) void {
@@ -104,10 +95,17 @@ const Header = struct {
         for (values) |value| h.define(value.name, value.value);
     }
 
-    fn summary(h: *Header, token: []const u8) void {
-        if (token.len == 0) return;
-        if (h.features.items.len != 0) h.features.append(h.b.allocator, ' ') catch @panic("OOM");
-        h.features.appendSlice(h.b.allocator, token) catch @panic("OOM");
+    fn summary(h: *Header, tokens: []const u8) void {
+        if (tokens.len != 0) h.features.append(h.b.allocator, tokens) catch @panic("OOM");
+    }
+
+    fn featureString(h: *Header) []const u8 {
+        std.mem.sort([]const u8, h.features.items, {}, lessThan);
+        return std.mem.join(h.b.allocator, " ", h.features.items) catch @panic("OOM");
+    }
+
+    fn lessThan(_: void, lhs: []const u8, rhs: []const u8) bool {
+        return std.mem.lessThan(u8, lhs, rhs);
     }
 
     fn record(h: *Header, option: []const u8, value: []const u8) void {

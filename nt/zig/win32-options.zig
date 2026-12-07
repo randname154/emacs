@@ -2,33 +2,82 @@
 //! Native configure equivalents for the Windows x64 GNU/UCRT profile.
 const std = @import("std");
 const Build = std.Build;
-const Feature = struct {
-    name: []const u8,
-    header: []const u8,
-    alternate_header: ?[]const u8 = null,
-    detail: []const u8,
-};
-const libraries = [_]Feature{
-    .{ .name = "zlib", .header = "zlib.h", .detail = "zlib decompression" },
-    .{ .name = "sqlite3", .header = "sqlite3.h", .detail = "SQLite built-ins" },
-    .{ .name = "tree-sitter", .header = "tree_sitter/api.h", .detail = "Tree-sitter parser API" },
-    .{ .name = "xml2", .header = "libxml/HTMLparser.h", .alternate_header = "libxml2/libxml/HTMLparser.h", .detail = "libxml2 HTML/XML parser" },
-    .{ .name = "lcms2", .header = "lcms2.h", .detail = "Little CMS color management" },
-    .{ .name = "gnutls", .header = "gnutls/gnutls.h", .detail = "GnuTLS secure connections" },
-    .{ .name = "png", .header = "png.h", .alternate_header = "libpng16/png.h", .detail = "PNG decoding via libpng" },
-    .{ .name = "jpeg", .header = "jpeglib.h", .detail = "JPEG decoding via libjpeg" },
-    .{ .name = "gif", .header = "gif_lib.h", .detail = "GIF decoding via giflib" },
-    .{ .name = "tiff", .header = "tiffio.h", .detail = "TIFF decoding via libtiff" },
-    .{ .name = "webp", .header = "webp/demux.h", .detail = "WebP decoding and demuxing" },
-    .{ .name = "xpm", .header = "X11/xpm.h", .detail = "Windows no-Xlib XPM decoding" },
-    .{ .name = "rsvg", .header = "librsvg/rsvg.h", .alternate_header = "librsvg-2.0/librsvg/rsvg.h", .detail = "SVG decoding via librsvg and GDK-Pixbuf" },
-    .{ .name = "harfbuzz", .header = "harfbuzz/hb.h", .alternate_header = "hb.h", .detail = "HarfBuzz text shaping" },
+const Package = @import("managed-ucrt-pins.zig").Id;
+
+pub const Library = enum {
+    gif,
+    gnutls,
+    harfbuzz,
+    jpeg,
+    lcms2,
+    xml2,
+    png,
+    rsvg,
+    sqlite3,
+    tiff,
+    tree_sitter,
+    webp,
+    xpm,
+    zlib,
+
+    pub const all = std.enums.values(Library);
+
+    pub const Spec = struct {
+        header: []const u8,
+        detail: []const u8,
+        summary: []const u8,
+        macros: []const []const u8,
+        alternate_header: ?[]const u8 = null,
+        // Null denotes a library built from source by Zig.
+        archive: ?Package = null,
+    };
+
+    pub fn flagName(library: Library) []const u8 {
+        return if (library == .tree_sitter) "tree-sitter" else @tagName(library);
+    }
+
+    pub fn spec(library: Library) Spec {
+        return switch (library) {
+            .gif => .{ .header = "gif_lib.h", .detail = "GIF decoding via giflib", .summary = "GIF", .macros = &.{"HAVE_GIF"}, .archive = .giflib },
+            .gnutls => .{ .header = "gnutls/gnutls.h", .detail = "GnuTLS secure connections", .summary = "GNUTLS", .macros = &.{"HAVE_GNUTLS"}, .archive = .gnutls },
+            .harfbuzz => .{ .header = "harfbuzz/hb.h", .alternate_header = "hb.h", .detail = "HarfBuzz text shaping", .summary = "HARFBUZZ", .macros = &.{"HAVE_HARFBUZZ"}, .archive = .harfbuzz },
+            .jpeg => .{ .header = "jpeglib.h", .detail = "JPEG decoding via libjpeg", .summary = "JPEG", .macros = &.{"HAVE_JPEG"}, .archive = .libjpeg_turbo },
+            .lcms2 => .{ .header = "lcms2.h", .detail = "Little CMS color management", .summary = "LCMS2", .macros = &.{"HAVE_LCMS2"}, .archive = .lcms2 },
+            .xml2 => .{ .header = "libxml/HTMLparser.h", .alternate_header = "libxml2/libxml/HTMLparser.h", .detail = "libxml2 HTML/XML parser", .summary = "LIBXML2", .macros = &.{"HAVE_LIBXML2"}, .archive = .libxml2 },
+            .png => .{ .header = "png.h", .alternate_header = "libpng16/png.h", .detail = "PNG decoding via libpng", .summary = "PNG", .macros = &.{ "HAVE_PNG", "HAVE_DECL_PNG_LONGJMP" }, .archive = .libpng },
+            .rsvg => .{ .header = "librsvg/rsvg.h", .alternate_header = "librsvg-2.0/librsvg/rsvg.h", .detail = "SVG decoding via librsvg and GDK-Pixbuf", .summary = "RSVG", .macros = &.{"HAVE_RSVG"}, .archive = .librsvg },
+            .sqlite3 => .{ .header = "sqlite3.h", .detail = "SQLite built-ins", .summary = "SQLITE3", .macros = &.{"HAVE_SQLITE3"} },
+            .tiff => .{ .header = "tiffio.h", .detail = "TIFF decoding via libtiff", .summary = "TIFF", .macros = &.{"HAVE_TIFF"}, .archive = .libtiff },
+            .tree_sitter => .{ .header = "tree_sitter/api.h", .detail = "Tree-sitter parser API", .summary = "TREE_SITTER", .macros = &.{"HAVE_TREE_SITTER"} },
+            .webp => .{ .header = "webp/demux.h", .detail = "WebP decoding and demuxing", .summary = "WEBP", .macros = &.{"HAVE_WEBP"}, .archive = .libwebp },
+            .xpm => .{ .header = "X11/xpm.h", .detail = "Windows no-Xlib XPM decoding", .summary = "XPM", .macros = &.{"HAVE_XPM"}, .archive = .xpm_nox },
+            .zlib => .{ .header = "zlib.h", .detail = "zlib decompression", .summary = "ZLIB", .macros = &.{"HAVE_ZLIB"} },
+        };
+    }
 };
 
 pub const NativeMode = enum { false, true, preload, aot };
+const NativeOption = enum {
+    false,
+    true,
+    no,
+    yes,
+    preload,
+    aot,
+
+    fn resolve(option: NativeOption) NativeMode {
+        return switch (option) {
+            .false, .no => .false,
+            .true => .true,
+            .yes, .preload => .preload,
+            .aot => .aot,
+        };
+    }
+};
+const Profile = enum { minimal, upstream };
 
 pub const Options = struct {
-    enabled: [libraries.len]bool,
+    libraries: std.EnumSet(Library),
     prefix: ?[]const u8,
     bundle: bool,
     threads: bool,
@@ -49,26 +98,36 @@ pub const Options = struct {
         const prefix = b.option([]const u8, "deps-prefix", "Override Zig-managed libraries with a dedicated Windows x64 SDK");
         const jit_prefix = b.option([]const u8, "jit-prefix", "Windows x64 libgccjit/GCC toolchain (independent of managed libraries)") orelse prefix;
         const bundle = b.option(bool, "bundle-deps", "Install the selected runtime DLLs (default for Zig-managed libraries)") orelse (prefix == null);
-        const auto = b.option(bool, "with-all", "Enable the supported managed libraries (or those present in an explicit SDK); individual flags override") orelse false;
+        const profile = b.option(Profile, "profile", "minimal or upstream (Windows with all documented dependencies)") orelse .minimal;
+        const upstream = profile == .upstream;
+        const auto = b.option(bool, "with-all", "Enable the supported managed libraries (or those present in an explicit SDK); individual flags override") orelse upstream;
         if (prefix) |p| if (!std.fs.path.isAbsolute(p)) @panic("-Ddeps-prefix must be an absolute path");
         if (jit_prefix) |p| if (!std.fs.path.isAbsolute(p)) @panic("-Djit-prefix must be an absolute path");
-        var enabled: [libraries.len]bool = @splat(false);
-        for (libraries, 0..) |library, i| {
-            const name = b.fmt("with-{s}", .{library.name});
-            const explicit = b.option(bool, name, library.detail);
-            const present = if (prefix) |p| hasHeader(b, p, library) else true;
-            enabled[i] = explicit orelse (auto and present);
-            if (enabled[i] and !present)
-                @panic(b.fmt("-D{s}=true requires {s} in -Ddeps-prefix=<absolute path>/include", .{ name, library.header }));
+        var libraries: std.EnumSet(Library) = .empty;
+        for (Library.all) |library| {
+            const spec = library.spec();
+            const name = b.fmt("with-{s}", .{library.flagName()});
+            const explicit = b.option(bool, name, spec.detail);
+            const present = if (prefix) |p| hasHeader(b, p, spec) else true;
+            if (explicit orelse (auto and present)) {
+                if (!present)
+                    @panic(b.fmt("-D{s}=true requires {s} in -Ddeps-prefix=<absolute path>/include", .{ name, spec.header }));
+                libraries.insert(library);
+            }
         }
         const notify = b.option(enum { no, w32 }, "with-file-notification", "File-change notifications: no or w32") orelse .w32;
-        const sqlite_ext = b.option(bool, "with-sqlite3-load-extension", "Enable the SQLite extension API when the SDK exports sqlite3_load_extension") orelse false;
-        const native_mode = b.option(NativeMode, "with-native-compilation", "Native Lisp: false, true (JIT only), preload, or aot") orelse .false;
+        // The managed SQLite recipe can enable its extension API; for an
+        // external SDK we cannot infer exports from sqlite3.h alone.
+        const sqlite_ext = b.option(bool, "with-sqlite3-load-extension", "Enable the SQLite extension API when the SDK exports sqlite3_load_extension") orelse
+            (upstream and prefix == null and libraries.contains(.sqlite3));
+        const native_option: NativeOption = b.option(NativeOption, "with-native-compilation", "Native Lisp: no, true (JIT only), yes (preload), or aot") orelse
+            (if (upstream and libraries.contains(.zlib)) .yes else .no);
+        const native_mode = native_option.resolve();
         const native_jobs = b.option(u16, "native-jobs", "Parallel GCC processes during built-in Lisp native compilation") orelse 4;
         if (native_jobs < 1 or native_jobs > 64) @panic("-Dnative-jobs must be between 1 and 64");
         var result: Options = .{
-            .enabled = enabled,
-            .system_gmp = b.option(bool, "with-libgmp", "Use GMP (managed or SDK override) instead of bundled mini-GMP") orelse false,
+            .libraries = libraries,
+            .system_gmp = b.option(bool, "with-libgmp", "Use GMP (managed or SDK override) instead of bundled mini-GMP") orelse upstream,
             .native_comp = native_mode != .false,
             .native_mode = native_mode,
             .native_jobs = native_jobs,
@@ -84,7 +143,7 @@ pub const Options = struct {
             .sqlite_load_extension = sqlite_ext,
             .sound = b.option(bool, "with-sound", "Enable playback through the native Windows audio API") orelse true,
         };
-        if (sqlite_ext and !result.has("sqlite3")) @panic("-Dwith-sqlite3-load-extension requires -Dwith-sqlite3");
+        if (sqlite_ext and !result.libraries.contains(.sqlite3)) @panic("-Dwith-sqlite3-load-extension requires -Dwith-sqlite3");
         if (result.system_gmp and prefix != null) {
             const p = prefix.?;
             if (!exists(b, b.pathJoin(&.{ p, "include", "gmp.h" })))
@@ -94,7 +153,7 @@ pub const Options = struct {
                 @panic("-Dwith-libgmp requires lib/libgmp.dll.a or lib/libgmp.a in -Ddeps-prefix");
         }
         if (result.native_comp) {
-            if (!result.has("zlib")) @panic("-Dwith-native-compilation requires -Dwith-zlib");
+            if (!result.libraries.contains(.zlib)) @panic("-Dwith-native-compilation requires -Dwith-zlib");
             if (jit_prefix) |p| {
                 if (!exists(b, b.pathJoin(&.{ p, "include", "libgccjit.h" })))
                     @panic("-Dwith-native-compilation requires libgccjit.h in the supplied toolchain's include directory");
@@ -105,13 +164,6 @@ pub const Options = struct {
 
     pub fn precompile(options: Options) bool {
         return options.native_mode == .preload or options.native_mode == .aot;
-    }
-
-    pub fn has(options: *const Options, name: []const u8) bool {
-        for (libraries, options.enabled) |lib, set| {
-            if (std.mem.eql(u8, lib.name, name)) return set;
-        }
-        unreachable;
     }
 
     pub fn configure(options: Options, b: *Build, m: *Build.Module) void {
@@ -139,10 +191,10 @@ pub const Options = struct {
     pub fn extraSources(options: Options, b: *Build) []const []const u8 {
         var extra: std.ArrayList([]const u8) = .empty;
         if (options.modules) extra.append(b.allocator, "emacs-module.c") catch @panic("OOM");
-        if (options.modules or options.native_comp or options.has("tree-sitter")) extra.append(b.allocator, "dynlib.c") catch @panic("OOM");
+        if (options.modules or options.native_comp or options.libraries.contains(.tree_sitter)) extra.append(b.allocator, "dynlib.c") catch @panic("OOM");
         if (options.notify) extra.append(b.allocator, "w32notify.c") catch @panic("OOM");
         if (options.native_image) extra.append(b.allocator, "w32image.c") catch @panic("OOM");
-        if (options.has("harfbuzz")) extra.append(b.allocator, "hbfont.c") catch @panic("OOM");
+        if (options.libraries.contains(.harfbuzz)) extra.append(b.allocator, "hbfont.c") catch @panic("OOM");
         return extra.items;
     }
 };
@@ -152,7 +204,7 @@ fn exists(b: *Build, name: []const u8) bool {
     return true;
 }
 
-fn hasHeader(b: *Build, prefix: []const u8, library: Feature) bool {
+fn hasHeader(b: *Build, prefix: []const u8, library: Library.Spec) bool {
     if (exists(b, b.pathJoin(&.{ prefix, "include", library.header }))) return true;
     if (library.alternate_header) |header|
         return exists(b, b.pathJoin(&.{ prefix, "include", header }));

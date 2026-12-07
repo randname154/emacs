@@ -25,7 +25,7 @@ pub const ManagedDeps = struct {
         const bin = b.addWriteFiles();
         const licenses = b.addWriteFiles();
         var result: ManagedDeps = .{};
-        if (options.has("zlib")) {
+        if (options.libraries.contains(.zlib)) {
             const source = sourceArchive(b, unpack, live_output, "zlib-1.3.1", "https://zlib.net/fossils/zlib-1.3.1.tar.gz", "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23");
             const lib = dll(b, target, "zlib1");
             lib.root_module.addCSourceFiles(.{
@@ -43,7 +43,7 @@ pub const ManagedDeps = struct {
             _ = bin.addCopyFile(lib.getEmittedBin(), "zlib1.dll");
             _ = licenses.addCopyFile(source.path(b, "LICENSE"), "zlib/LICENSE");
         }
-        if (options.has("sqlite3")) {
+        if (options.libraries.contains(.sqlite3)) {
             const source = sourceArchive(b, unpack, live_output, "sqlite-autoconf-3500400", "https://www.sqlite.org/2025/sqlite-autoconf-3500400.tar.gz", "a3db587a1b92ee5ddac2f66b3edb41b26f9c867275782d46c3a088977d6a5b18");
             const lib = dll(b, target, "sqlite3");
             const mod = lib.root_module;
@@ -54,7 +54,7 @@ pub const ManagedDeps = struct {
             _ = bin.addCopyFile(lib.getEmittedBin(), "sqlite3.dll");
             _ = licenses.add("sqlite/LICENSE", "SQLite is dedicated to the public domain. See https://sqlite.org/copyright.html\n");
         }
-        if (options.has("tree-sitter")) {
+        if (options.libraries.contains(.tree_sitter)) {
             const source = sourceArchive(b, unpack, live_output, "tree-sitter-0.25.10", "https://codeload.github.com/tree-sitter/tree-sitter/tar.gz/refs/tags/v0.25.10", "ad5040537537012b16ef6e1210a572b927c7cdc2b99d1ee88d44a7dcdc3ff44c");
             const lib = dll(b, target, "tree-sitter");
             const mod = lib.root_module;
@@ -66,26 +66,15 @@ pub const ManagedDeps = struct {
             _ = licenses.addCopyFile(source.path(b, "LICENSE"), "tree-sitter/LICENSE");
         }
         var packages: Selection = .empty;
-        for ([_]struct { []const u8, pins.Id }{
-            .{ "xml2", .libxml2 },
-            .{ "lcms2", .lcms2 },
-            .{ "gnutls", .gnutls },
-            .{ "png", .libpng },
-            .{ "jpeg", .libjpeg_turbo },
-            .{ "gif", .giflib },
-            .{ "tiff", .libtiff },
-            .{ "webp", .libwebp },
-            .{ "xpm", .xpm_nox },
-            .{ "rsvg", .librsvg },
-            .{ "harfbuzz", .harfbuzz },
-        }) |entry| {
-            if (options.has(entry[0])) requirePackage(&packages, entry[1]);
+        var libraries = options.libraries.iterator();
+        while (libraries.next()) |library| {
+            if (library.spec().archive) |archive| requirePackage(&packages, archive);
         }
         if (options.system_gmp) requirePackage(&packages, .gmp);
         if (packages.count() != 0) {
             const sdk = stageUcrt(b, unpack, packages, archive_dir, false, live_output);
             _ = inc.addCopyDirectory(sdk.path(b, "include"), ".", .{
-                .exclude_extensions = if (options.has("zlib")) &.{ "zlib.h", "zconf.h" } else &.{},
+                .exclude_extensions = if (options.libraries.contains(.zlib)) &.{ "zlib.h", "zconf.h" } else &.{},
             });
             _ = bin.addCopyDirectory(sdk.path(b, "bin"), ".", .{});
             _ = licenses.addCopyDirectory(sdk.path(b, "licenses"), "ucrt", .{});

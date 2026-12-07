@@ -37,61 +37,31 @@ pub fn build(b: *std.Build) void {
     } else {
         jit_step.dependOn(&b.addFail("win32-jit-sdk requires -Dwith-native-compilation=true -Dwith-zlib=true and no custom SDK override.").step);
     }
-    const support = b.step("win32-tools", "Build and install Emacs's Win32 helpers (not the editor)");
-    b.getInstallStep().dependOn(support);
-    const headers = b.addWriteFiles();
-    const config = headers.addCopyFile(b.path("nt/zig/helper-config.h"), "config.h");
-
-    const resource = b.addConfigHeader(.{
+    const resource_header = b.addConfigHeader(.{
         .style = .{ .autoconf_at = b.path("nt/emacs.rc.in") },
         .include_path = "emacs.rc",
     }, .{});
-    version.addResourceValues(b, resource);
-
-    const tools = [_]struct { name: []const u8, gui: bool }{
-        .{ .name = "runemacs", .gui = true },
-        .{ .name = "cmdproxy", .gui = false },
-        .{ .name = "ddeclient", .gui = false },
-    };
-    var launcher: ?*std.Build.Step.Compile = null;
-    for (tools) |tool| {
-        const module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        });
-        module.addIncludePath(config.dirname());
-        module.addCSourceFile(.{
-            .file = b.path(b.fmt("nt/{s}.c", .{tool.name})),
-            .flags = &.{"-std=gnu17"},
-        });
-        if (tool.gui) module.addWin32ResourceFile(.{
-            .file = resource.getOutputFile(),
-            .flags = &.{"/DWIN64"},
-            .include_paths = &.{b.path("nt")},
-        });
-
-        const exe = b.addExecutable(.{ .name = tool.name, .root_module = module });
-        exe.subsystem = if (tool.gui) .windows else .console;
-        if (tool.gui) launcher = exe;
-        support.dependOn(&b.addInstallArtifact(exe, .{}).step);
-        if (!tool.gui) b.getInstallStep().dependOn(&b.addInstallFile(exe.getEmittedBin(), b.fmt("{s}/{s}.exe", .{ version.libexec(b), tool.name })).step);
-    }
+    version.addResourceValues(b, resource_header);
+    const resource = resource_header.getOutputFile();
+    const paths = version.addPaths(b);
 
     const editor_config = @import("nt/zig/win32-config.zig").add(b, target, options, version.text);
     const config_step = b.step("win32-config", "Write the generated editor config to the install prefix for inspection");
     config_step.dependOn(&b.addInstallFile(editor_config, "build-config/config.h").step);
     config_step.dependOn(&b.addInstallFile(editor_config.dirname().path(b, "win32-portability.h"), "build-config/win32-portability.h").step);
     const generators = addGeneratorSteps(b, target, optimize, options.system_gmp, editor_config);
+    const host_is_windows = b.graph.host.result.os.tag == .windows and b.graph.host.result.cpu.arch == .x86_64;
+    const tools = @import("nt/zig/win32-tools.zig");
+    tools.addDesktop(b, target, optimize, version, paths, resource, generators.gnu, host_is_windows);
     addUserTools(b, target, optimize, generators.gnu, editor_config, version);
-    const native = b.graph.host.result.os.tag == .windows and b.graph.host.result.cpu.arch == .x86_64;
-    const info = b.option(bool, "info", "Generate and install the GNU Info manuals") orelse native;
+
+    const info = b.option(bool, "info", "Generate and install the GNU Info manuals") orelse host_is_windows;
     const makeinfo_step = b.step("win32-makeinfo", "Build the optional makeinfo helper (-Dinfo=true)");
     const makeinfo = if (info) @import("nt/zig/texinfo/build-makeinfo.zig").add(b, target) else null;
     if (makeinfo) |exe| makeinfo_step.dependOn(&b.addInstallArtifact(exe, .{}).step);
     const package = b.step("package-win32", "Create a portable ZIP of the installed Windows editor");
-    if (addCoreStep(b, target, optimize, generators, resource.getOutputFile(), options, managed, editor_config, version)) |core| {
-        if (native) {
+    if (addCoreStep(b, target, optimize, generators, resource, paths, options, managed, editor_config, version)) |core| {
+        if (host_is_windows) {
             const external_bin = dependencyBin(b, options);
             const jit: ?std.Build.LazyPath = if (options.precompile())
                 managed.jit_sdk orelse std.Build.LazyPath{ .cwd_relative = options.jit_prefix orelse @panic("Precompilation requires a GCC/libgccjit runtime") }
@@ -119,32 +89,11 @@ pub fn build(b: *std.Build) void {
             addPackageStep(b, package, options.precompile(), version);
         }
     }
-    if (!native) {
+    if (!host_is_windows) {
         package.dependOn(b.getInstallStep());
         b.getInstallStep().dependOn(&b.addFail(
             "Full editor build requires a native x86_64 Windows host; use win32-* for cross-build diagnostics.",
         ).step);
-    }
-
-    const smoke = b.step("test-win32", "Run the Win32 launcher smoke test on a native Windows host");
-    if (b.graph.host.result.os.tag == .windows and b.graph.host.result.cpu.arch == .x86_64) {
-        const stub = b.addExecutable(.{
-            .name = "emacs",
-            .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
-        });
-        stub.root_module.addCSourceFile(.{ .file = b.path("nt/zig/launch-probe.c") });
-
-        const launch_files = b.addWriteFiles();
-        const probe_launcher = launch_files.addCopyFile(launcher.?.getEmittedBin(), "path with spaces/runemacs.exe");
-        _ = launch_files.addCopyFile(stub.getEmittedBin(), "path with spaces/emacs.exe");
-
-        const run = b.addRunFile(probe_launcher);
-        run.addArgs(&.{ "-wait", "hello windows" });
-        run.expectExitCode(42);
-        smoke.dependOn(&run.step);
-    } else {
-        const fail = b.addFail("Native launcher smoke test requires an x86_64 Windows build host.");
-        smoke.dependOn(&fail.step);
     }
 }
 
@@ -257,6 +206,7 @@ fn addUserTools(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     }, .{});
     version.addResourceValues(b, rc);
     const path = version.libexec(b);
+    utilities.dependOn(&b.addInstallFile(b.path("lib-src/rcs2log"), b.fmt("{s}/rcs2log", .{path})).step);
     for ([_][]const u8{ "etags", "ebrowse", "emacsclient", "emacsclientw", "hexl", "movemail" }) |name| {
         const m = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
         configureModule(b, m, config);
@@ -446,7 +396,7 @@ fn makeDocRun(b: *std.Build, doc: *std.Build.Step.Compile, host: ?[]const u8) ?*
 
 const Core = struct { temacs: std.Build.LazyPath, doc: std.Build.LazyPath };
 
-fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Generators, resource: std.Build.LazyPath, options: Options, managed: ManagedDeps, config: std.Build.LazyPath, version: Version) ?Core {
+fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Generators, resource: std.Build.LazyPath, paths: *std.Build.Step.ConfigHeader, options: Options, managed: ManagedDeps, config: std.Build.LazyPath, version: Version) ?Core {
     const core = b.step("win32-core", "Build the temacs C executable (without a Lisp dump)");
     const doc_data = b.step("win32-doc", "Generate the platform-independent etc/DOC");
     const stamp_core = b.step("win32-stamped-core", "Stamp temacs.exe as input for the portable dumper");
@@ -493,15 +443,6 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
         const module_header = headers.add("emacs-module.h", makeModuleHeader(b, version));
         b.getInstallStep().dependOn(&b.addInstallHeaderFile(module_header, "emacs-module.h").step);
     }
-    const paths = b.addConfigHeader(.{
-        .style = .{ .autoconf_at = b.path("nt/epaths.nt") },
-        .include_path = "epaths.h",
-    }, .{
-        .CFG = .@"x86_64-w64-mingw32",
-        .SRC = .@"..",
-    });
-    paths.addIdent("VER", version.text);
-
     const module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     configureModule(b, module, config);
     options.configure(b, module);

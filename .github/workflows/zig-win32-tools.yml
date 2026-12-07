@@ -70,6 +70,19 @@ jobs:
           foreach ($macro in 'HAVE_MODULES', 'THREADS_ENABLED', 'HAVE_W32NOTIFY', 'HAVE_NATIVE_IMAGE_API', 'HAVE_SOUND') {
             if ($disabled -match "(?m)^#define ${macro} 1\r?$") { throw "Disabled macro leaked: $macro" }
           }
+          zig build win32-config -Dinfo=false -Dprofile=upstream --prefix $prefix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $upstream = Get-Content -Raw -LiteralPath $config
+          foreach ($macro in 'HAVE_NATIVE_COMP', 'HAVE_GMP_H', 'HAVE_SQLITE3_LOAD_EXTENSION', 'HAVE_GNUTLS', 'HAVE_TREE_SITTER', 'HAVE_HARFBUZZ', 'HAVE_ZLIB') {
+            if ($upstream -notmatch "(?m)^#define ${macro} 1\r?$") { throw "Missing upstream profile feature: $macro" }
+          }
+          if (!$upstream.Contains('-Dwith-native-compilation=preload')) { throw 'Expected upstream native Lisp preloading' }
+          zig build win32-config -Dinfo=false -Dprofile=upstream -Dwith-native-compilation=no -Dwith-sqlite3=false --prefix $prefix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $override = Get-Content -Raw -LiteralPath $config
+          foreach ($macro in 'HAVE_NATIVE_COMP', 'HAVE_SQLITE3', 'HAVE_SQLITE3_LOAD_EXTENSION') {
+            if ($override -match "(?m)^#define ${macro} 1\r?$") { throw "Upstream profile ignored an explicit override: $macro" }
+          }
       - name: Verify the native C core and launcher
         run: |
           $ErrorActionPreference = 'Stop'
@@ -104,6 +117,8 @@ jobs:
           try {
             $editor = Join-Path $env:RUNNER_TEMP 'relocated Emacs/bin/emacs.exe'
             & $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/editor-smoke.el')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/windows-capabilities.el')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally {
             Pop-Location

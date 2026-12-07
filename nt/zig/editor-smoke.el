@@ -31,6 +31,15 @@
   (dolist (feature '("ZLIB" "GNUTLS" "SQLITE3" "TREE_SITTER" "NATIVE_COMP"))
     (when (member feature features)
       (error "Unselected build feature leaked into baseline: %s" feature))))
+(dolist (helper '("runemacs.exe" "addpm.exe" "emacsclient.exe"
+                  "emacsclientw.exe" "etags.exe" "ebrowse.exe"))
+  (unless (file-readable-p (expand-file-name helper invocation-directory))
+    (error "Missing upstream Windows executable: %s" helper)))
+(dolist (helper '("hexl.exe" "movemail.exe" "cmdproxy.exe" "ddeclient.exe" "rcs2log"))
+  (unless (file-readable-p (expand-file-name helper exec-directory))
+    (error "Missing upstream runtime helper: %s" helper)))
+(unless (equal (json-parse-string "[1, true]" :array-type 'list) '(1 t))
+  (error "Built-in JSON parser failed"))
 (with-temp-buffer
   (insert "native Zig build")
   (goto-char (point-min))
