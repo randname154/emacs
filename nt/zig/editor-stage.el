@@ -227,16 +227,23 @@
                      (lambda (path) (member (file-relative-name path lisp-directory)
                                             '("obsolete" "term")))
                      dirs))
-         (load-path (append dirs load-path)))
-    (require 'cus-dep)
-    (let ((generated-custom-dependencies-file (expand-file-name "cus-load.el" lisp-directory))
-          (command-line-args-left scan-dirs))
-      (custom-make-dependencies))
+         (load-path (append dirs load-path))
+         (debug-on-error t)
+         (max-lisp-eval-depth 10000))
+    ;; The bootstrap dump predates the generated autoload files.  cl-lib
+    ;; can already be provided, so requiring it again would not load its
+    ;; new autoloads (including cl-find-class, needed by Finder via EIEIO).
+    (load (expand-file-name "loaddefs.el" lisp-directory) nil nil t)
+    (load (expand-file-name "emacs-lisp/cl-loaddefs.el" lisp-directory) nil nil t)
     (require 'finder)
     (let ((generated-finder-keywords-file (expand-file-name "finder-inf.el" lisp-directory))
           (finder-dirs (seq-remove
                         (lambda (path) (string-prefix-p "leim" (file-relative-name path lisp-directory)))
                         scan-dirs)))
-      (apply #'finder-compile-keywords finder-dirs))))
+      (apply #'finder-compile-keywords finder-dirs))
+    (require 'cus-dep)
+    (let ((generated-custom-dependencies-file (expand-file-name "cus-load.el" lisp-directory))
+          (command-line-args-left scan-dirs))
+      (custom-make-dependencies))))
 
 ;;; editor-stage.el ends here
