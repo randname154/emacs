@@ -13,7 +13,7 @@
 #endif
 
 enum { frames_per_second = 60, ring_size = 65536, depth_limit = 16384,
-       symbol_bytes = 64 };
+       symbol_bytes = 64, phase_size = 4096, heartbeat_size = 4096 };
 static const uint64_t idle = 0;
 static DWORD main_thread_id;
 static HANDLE stop_event, heartbeat;
@@ -34,6 +34,11 @@ struct call
 static struct call ring[ring_size];
 static uint64_t starts[depth_limit], written, depth_overflow;
 static uint32_t depth;
+struct phase { uint64_t start, end; const char *label; };
+struct pulse { uint64_t at, busy; };
+static struct phase phases[phase_size];
+static struct pulse pulses[heartbeat_size];
+static uint64_t phases_written;
 
 static uint64_t
 ticks (void)
@@ -54,9 +59,16 @@ emacs_tracy_scope_begin (struct emacs_tracy_scope *s,
                          const struct ___tracy_source_location_data *label,
                          bool active)
 {
-  s->zone = ___tracy_emit_zone_begin (label, true);
+  if (emacs_tracy_enabled)
+    s->zone = ___tracy_emit_zone_begin (label, true);
   s->previous = 0;
-  if (GetCurrentThreadId () == main_thread_id)
+  bool main = GetCurrentThreadId () == main_thread_id;
+  if (main && emacs_tracy_lisp_enabled)
+    {
+      s->start = ticks ();
+      s->label = label->name;
+    }
+  if (main && emacs_tracy_enabled)
     {
       uint64_t previous
         = (uint64_t) InterlockedCompareExchange64 (&active_since, 0, 0);
@@ -71,13 +83,17 @@ emacs_tracy_scope_end (void *arg)
   /* grow_specpdl may fail before this scope is entered. */
   if (s->previous == UINT64_MAX)
     return;
-  if (GetCurrentThreadId () == main_thread_id)
+  if (s->label)
+    phases[phases_written++ & (phase_size - 1)]
+      = (struct phase) { s->start, ticks (), s->label };
+  if (emacs_tracy_enabled && GetCurrentThreadId () == main_thread_id)
     {
       uint64_t current
         = (uint64_t) InterlockedCompareExchange64 (&active_since, 0, 0);
       set_active (s->previous && !current ? ticks () : s->previous);
     }
-  TracyCZoneEnd (s->zone);
+  if (emacs_tracy_enabled)
+    TracyCZoneEnd (s->zone);
 }
 
 uint32_t
@@ -119,6 +135,12 @@ emacs_tracy_lisp_leave (uint32_t token, Lisp_Object function)
     }
 }
 
+static uint64_t
+overwritten (uint64_t total, uint64_t capacity)
+{
+  return total > capacity ? total - capacity : 0;
+}
+
 static void
 save_lisp_trace (void)
 {
@@ -130,21 +152,35 @@ save_lisp_trace (void)
       fputs ("Emacs Tracy: cannot open Lisp trace file\n", stderr);
       return;
     }
-  fprintf (out, "emacs-lisp-trace-v2\t%llu\t%llu\t%llu\t%u\t%llu\t%llu\n",
-           (unsigned long long) frequency,
-           (unsigned long long) (written > ring_size ? written - ring_size : 0),
+  uint64_t first = overwritten (written, ring_size);
+  uint64_t first_phase = overwritten (phases_written, phase_size);
+  uint64_t first_pulse = overwritten (heartbeat_samples, heartbeat_size);
+  fprintf (out, "emacs-lisp-trace-v3\t%llu\t%llu\t%llu\t%u\t%llu\t%llu\t%llu\t%llu\n",
+           (unsigned long long) frequency, (unsigned long long) first,
            (unsigned long long) depth_overflow, (unsigned) depth,
            (unsigned long long) heartbeat_samples,
-           (unsigned long long) heartbeat_busy_max);
-  uint64_t first = written > ring_size ? written - ring_size : 0;
+           (unsigned long long) heartbeat_busy_max,
+           (unsigned long long) first_phase, (unsigned long long) first_pulse);
   for (uint64_t i = first; i < written; ++i)
     {
       const struct call *entry = &ring[i & (ring_size - 1)];
-      fprintf (out, "%llu\t%llu\t%u\t", (unsigned long long) entry->start,
+      fprintf (out, "L\t%llu\t%llu\t%u\t", (unsigned long long) entry->start,
                (unsigned long long) entry->end, (unsigned) entry->depth);
       for (uint32_t j = 0; j < entry->length; ++j)
         fprintf (out, "%02x", (unsigned) entry->name[j]);
       fputc ('\n', out);
+    }
+  for (uint64_t i = first_phase; i < phases_written; ++i)
+    {
+      const struct phase *entry = &phases[i & (phase_size - 1)];
+      fprintf (out, "P\t%llu\t%llu\t%s\n", (unsigned long long) entry->start,
+               (unsigned long long) entry->end, entry->label);
+    }
+  for (uint64_t i = first_pulse; i < heartbeat_samples; ++i)
+    {
+      const struct pulse *entry = &pulses[i & (heartbeat_size - 1)];
+      fprintf (out, "H\t%llu\t%llu\n", (unsigned long long) entry->at,
+               (unsigned long long) entry->busy);
     }
   if (fclose (out))
     fputs ("Emacs Tracy: could not finish writing the Lisp trace\n", stderr);
@@ -187,6 +223,9 @@ mark_frames (void *unused)
       uint64_t since
         = (uint64_t) InterlockedCompareExchange64 (&active_since, 0, 0);
       uint64_t busy = since && since <= now ? now - since : 0;
+      if (emacs_tracy_lisp_enabled)
+        pulses[heartbeat_samples & (heartbeat_size - 1)]
+          = (struct pulse) { now, busy };
       ++heartbeat_samples;
       heartbeat_busy_max = max (heartbeat_busy_max, busy);
       if (!TracyCIsConnected)

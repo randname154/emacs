@@ -262,8 +262,14 @@ that do not create an Emacs backtrace frame are not covered.
 
 On normal exit, the raw capture is written to the requested file. It is
 separate from the live Tracy stream: dynamic Tracy zone text/names would
-allocate in the Lisp hot path. Convert it for Perfetto/Chrome Trace with:
+allocate in the Lisp hot path. It includes command/GC/redisplay intervals
+and, when the client is enabled, heartbeat ticks on the same clock as the
+Lisp calls. Convert it for Perfetto/Chrome Trace with:
 
 ```powershell
 python nt/zig/tracy-lisp-trace.py lisp-trace.tsv lisp-trace.json
 ```
+
+If you prefer the Tracy viewer, use the
+[Tracy Chrome importer](https://github.com/wolfpld/tracy/blob/v0.14.1/manual/tracy.md#trace-import)
+to run `tracy-import-chrome lisp-trace.json lisp-trace.tracy`.

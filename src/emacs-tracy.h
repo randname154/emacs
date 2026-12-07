@@ -7,7 +7,8 @@
 
 struct emacs_tracy_scope
 {
-  uint64_t previous;
+  uint64_t previous, start;
+  const char *label;
   TracyCZoneCtx zone;
 };
 
@@ -28,7 +29,7 @@ void emacs_tracy_scope_end (void *);
     {                                                                    \
       static const struct ___tracy_source_location_data location         \
         = { label, __func__, __FILE__, __LINE__, 0 };                      \
-      if (emacs_tracy_enabled)                                           \
+      if (emacs_tracy_enabled || emacs_tracy_lisp_enabled)                                           \
         {                                                                \
           record_unwind_protect_ptr (emacs_tracy_scope_end, &name##_scope);\
           emacs_tracy_scope_begin (&name##_scope, &location, active);      \
@@ -36,7 +37,7 @@ void emacs_tracy_scope_end (void *);
     }                                                                    \
   while (0)
 #define EMACS_TRACY_END(name)                                             \
-  do { if (emacs_tracy_enabled) unbind_to (name, Qnil); } while (0)
+  do { if (emacs_tracy_enabled || emacs_tracy_lisp_enabled) unbind_to (name, Qnil); } while (0)
 #else
 #define EMACS_TRACY_BEGIN(name, label, active) ((void) 0)
 #define EMACS_TRACY_END(name) ((void) 0)
