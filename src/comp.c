@@ -4331,7 +4331,9 @@ one for the file name and another for its contents, followed by .eln.  */)
     xsignal1 (Qfile_missing, filename);
 
 #ifdef WINDOWSNT
-  filename = Fw32_long_file_name (filename);
+  Lisp_Object long_filename = Fw32_long_file_name (filename);
+  if (STRINGP (long_filename))
+    filename = long_filename;
 #endif
 
   Lisp_Object content_hash = comp_hash_source_file (filename);
@@ -4360,6 +4362,31 @@ one for the file name and another for its contents, followed by .eln.  */)
      to that.  For this we replace if match PATH_DUMPLOADSEARCH or
      *PATH_REL_LOADSEARCH with '//' before computing the hash.  */
 
+#if defined WINDOWSNT && defined EMACS_ZIG_RELOCATABLE_ELN
+  /* Use the same Lisp-relative hash in the build tree and portable ZIP.
+     Neither current-directory nor any absolute dump-time path is valid
+     after relocation.  Only strip the executable's own Lisp roots.  */
+  static const char *const zig_lisp_roots[] =
+    { "../share/emacs/" PACKAGE_VERSION "/lisp/", "../lisp/" };
+  for (int i = 0; i < countof (zig_lisp_roots); i++)
+    {
+      Lisp_Object root
+        = Fexpand_file_name (build_string (zig_lisp_roots[i]),
+                             Vinvocation_directory);
+      Lisp_Object long_root = Fw32_long_file_name (root);
+      if (STRINGP (long_root))
+        root = Ffile_name_as_directory (long_root);
+      ptrdiff_t n = SBYTES (root);
+      if (SBYTES (filename) >= n
+          && memcmp (SSDATA (filename), SSDATA (root), n) == 0)
+        {
+          filename = concat2 (build_string ("//"),
+                             Fsubstring (filename, make_fixnum (SCHARS (root)),
+                                         Qnil));
+          break;
+        }
+    }
+#else
   if (NILP (loadsearch_re_list))
     {
       Lisp_Object sys_re =
@@ -4368,7 +4395,13 @@ one for the file name and another for its contents, followed by .eln.  */)
       Lisp_Object dump_load_search =
 	Fexpand_file_name (build_string (PATH_DUMPLOADSEARCH "/"), Qnil);
 #ifdef WINDOWSNT
-      dump_load_search = Fw32_long_file_name (dump_load_search);
+      /* A relocated build need not have the original dump-time
+         directory.  The Win32 long-name lookup returns nil in that
+         case; keep the expanded path for the regexp instead.  */
+      Lisp_Object long_dump_load_search
+        = Fw32_long_file_name (dump_load_search);
+      if (STRINGP (long_dump_load_search))
+        dump_load_search = long_dump_load_search;
 #endif
       loadsearch_re_list = list2 (sys_re, Fregexp_quote (dump_load_search));
     }
@@ -4385,6 +4418,7 @@ one for the file name and another for its contents, followed by .eln.  */)
 	  break;
 	}
     }
+#endif
   Lisp_Object separator = build_string ("-");
   Lisp_Object path_hash = comp_hash_string (filename);
   filename = concat2 (Ffile_name_nondirectory (Fsubstring (filename, Qnil,

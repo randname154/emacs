@@ -1598,6 +1598,8 @@ syms_of_w32uniscribe_for_pdumper (void)
      corresponds to the HarfBuzz version for which Emacs was built.  */
 # ifdef WINDOWSNT
   HMODULE harfbuzz = LoadLibrary ("libharfbuzz-0.dll");
+  if (!harfbuzz)
+    harfbuzz = LoadLibrary ("harfbuzz.dll");
 # else	/* CYGWIN */
   HMODULE harfbuzz = LoadLibrary ("cygharfbuzz-0.dll");
 # endif /* CYGWIN */

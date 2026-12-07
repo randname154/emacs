@@ -1,0 +1,117 @@
+name: Native Windows Zig editor and package
+on:
+  push:
+    branches: [zig-win32-master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  win32-tools:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Read the upstream Emacs version
+        run: |
+          $versionLine = Select-String -LiteralPath configure.ac -Pattern '^AC_INIT\(\[GNU Emacs\], \[([0-9]+\.[0-9]+(?:\.[0-9]+)?)\]' | Select-Object -First 1
+          if (-not $versionLine) { throw 'GNU Emacs version missing from configure.ac' }
+          $version = $versionLine.Matches[0].Groups[1].Value
+          "EMACS_VERSION=$version" >> $env:GITHUB_ENV
+          "EMACS_ZIP=emacs-$version-x86_64-windows.zip" >> $env:GITHUB_ENV
+      - name: Install pinned Zig
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'zig-0.17.0.zip'
+          $expected = 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428'
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Zig archive SHA-256 mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $zigDir = Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.0'
+          # System32 can contain Microsoft's bash.exe WSL launcher.
+          # Use an isolated PATH for the build rather than the runner's tools.
+          $env:Path = $zigDir
+          foreach ($tool in 'bash.exe','sh.exe','make.exe') {
+            if (Test-Path -LiteralPath (Join-Path $zigDir $tool)) {
+              throw "Unexpected build tool on PATH: $tool"
+            }
+          }
+          "EMACS_ZIG_DIR=$zigDir" >> $env:GITHUB_ENV
+          "ZIG_GLOBAL_CACHE_DIR=$(Join-Path $env:RUNNER_TEMP 'zig-global-cache')" >> $env:GITHUB_ENV
+      - name: Restore the compiled C core cache
+        id: native-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ runner.temp }}/zig-global-cache
+            .zig-cache
+            zig-pkg
+          key: zig-win32-core-v1-0.17.0-release-safe-${{ hashFiles('build.zig', 'build.zig.zon', 'src/**', 'lib/**', 'lib-src/**', 'nt/inc/**', 'nt/zig/profile/**', 'nt/zig/win32-*.zig', 'nt/zig/win32-portability.h') }}
+          restore-keys: zig-win32-core-v1-0.17.0-release-safe-
+      - name: Verify feature options generate distinct headers
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          $prefix = Join-Path $env:RUNNER_TEMP 'emacs build config'
+          zig build win32-config -Dinfo=false --prefix $prefix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $config = Join-Path $prefix 'build-config/config.h'
+          $defaults = Get-Content -Raw -LiteralPath $config
+          foreach ($macro in 'HAVE_MODULES', 'THREADS_ENABLED', 'HAVE_W32NOTIFY', 'HAVE_NATIVE_IMAGE_API', 'HAVE_SOUND') {
+            if ($defaults -notmatch "(?m)^#define ${macro} 1\r?$") { throw "Missing default: $macro" }
+          }
+          zig build win32-config -Dinfo=false -Dwith-modules=false -Dwith-threads=false -Dwith-file-notification=no -Dwith-native-image-api=false -Dwith-sound=false --prefix $prefix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $disabled = Get-Content -Raw -LiteralPath $config
+          foreach ($macro in 'HAVE_MODULES', 'THREADS_ENABLED', 'HAVE_W32NOTIFY', 'HAVE_NATIVE_IMAGE_API', 'HAVE_SOUND') {
+            if ($disabled -match "(?m)^#define ${macro} 1\r?$") { throw "Disabled macro leaked: $macro" }
+          }
+      - name: Verify the native C core and launcher
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          zig build win32-tools win32-generators win32-doc win32-stamped-core -Doptimize=ReleaseSafe --summary all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          zig build test-win32 -Doptimize=ReleaseSafe --summary all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = & .\zig-out\bin\temacs.exe --version
+          $expectedVersion = [regex]::Escape($env:EMACS_VERSION)
+          if ($LASTEXITCODE -ne 0 -or (($version -join "`n") -notmatch "(?m)^GNU Emacs ${expectedVersion}(?:\s|$)")) {
+            throw "temacs version probe failed: $version"
+          }
+          $version
+      - name: Save the verified C core cache
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ${{ runner.temp }}/zig-global-cache
+            .zig-cache
+            zig-pkg
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Build the editor and manuals, then smoke-test the extracted ZIP
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          zig build package-win32 -Dinfo=true -Doptimize=ReleaseSafe --summary all --prefix 'zig install'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath (Join-Path 'zig install' $env:EMACS_ZIP) -DestinationPath (Join-Path $env:RUNNER_TEMP 'relocated Emacs')
+          Push-Location $env:RUNNER_TEMP
+          try {
+            $editor = Join-Path $env:RUNNER_TEMP 'relocated Emacs/bin/emacs.exe'
+            & $editor -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/editor-smoke.el')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+      - name: Upload verified portable ZIP
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: emacs-${{ env.EMACS_VERSION }}-x86_64-windows
+          path: zig install/${{ env.EMACS_ZIP }}
+          if-no-files-found: error
+          compression-level: 1

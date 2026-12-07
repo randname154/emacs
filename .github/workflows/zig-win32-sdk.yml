@@ -1,0 +1,148 @@
+name: External Windows SDK for Zig Emacs
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  external-sdk:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [dll, jit, gmp]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Read the upstream Emacs version
+        run: |
+          $versionLine = Select-String -LiteralPath configure.ac -Pattern '^AC_INIT\(\[GNU Emacs\], \[([0-9]+\.[0-9]+(?:\.[0-9]+)?)\]' | Select-Object -First 1
+          if (-not $versionLine) { throw 'GNU Emacs version missing from configure.ac' }
+          $version = $versionLine.Matches[0].Groups[1].Value
+          "EMACS_VERSION=$version" >> $env:GITHUB_ENV
+          "EMACS_ZIP=emacs-$version-x86_64-windows.zip" >> $env:GITHUB_ENV
+      - name: Extract pinned UCRT SDK archives without MSYS2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $work = Join-Path $env:RUNNER_TEMP 'external-sdk'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $zigZip = Join-Path $work zig.zip
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' -OutFile $zigZip
+          if ((Get-FileHash $zigZip -Algorithm SHA256).Hash -ne 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428') {
+            throw 'SHA-256 mismatch: Zig'
+          }
+          Expand-Archive -LiteralPath $zigZip -DestinationPath $work
+          $lines = Get-Content -LiteralPath 'nt/zig/sdk-smoke.sha256' | Where-Object { $_ -and -not $_.StartsWith('#') }
+          $lines | ForEach-Object -ThrottleLimit 8 -Parallel {
+            $ErrorActionPreference = 'Stop'
+            $ProgressPreference = 'SilentlyContinue'
+            $sha, $name = $_ -split '\s+'
+            if ($name -notmatch '^mingw-w64-ucrt-x86_64-[a-z0-9.%+_~-]+\.pkg\.tar\.zst$') {
+              throw "Invalid SDK package name: $name"
+            }
+            $archive = Join-Path $using:work $name
+            Invoke-WebRequest -Uri "https://repo.msys2.org/mingw/ucrt64/$name" -OutFile $archive
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha) {
+              throw "SHA-256 mismatch: $name"
+            }
+          }
+          foreach ($line in $lines) {
+            $sha, $name = $line -split '\s+'
+            $archive = Join-Path $work $name
+            & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $work 'ucrt64'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          "EMACS_SDK=$(Join-Path $work 'ucrt64')" >> $env:GITHUB_ENV
+          "EMACS_ZIG_DIR=$(Join-Path $work 'zig-x86_64-windows-0.17.0')" >> $env:GITHUB_ENV
+      - name: Restore a previously built SDK test package
+        id: sdk-package
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/emacs configured/${{ env.EMACS_ZIP }}
+          key: zig-sdk-package-v1-${{ matrix.profile }}-${{ hashFiles('build.zig', 'build.zig.zon', 'src/**', 'lib/**', 'lib-src/**', 'lisp/**', 'etc/**', 'leim/**', 'admin/unidata/**', 'admin/charsets/**', 'admin/grammars/**', 'nt/inc/**', 'nt/epaths.nt', 'nt/emacs.rc.in', 'nt/zig/**', '!nt/zig/sdk-smoke.el', '!nt/zig/jit-smoke.el', '!nt/zig/sdk-jit-probe.c', '!nt/zig/sdk-jit-runtime.sha256', '!nt/zig/sdk-process-probe.c') }}
+      - name: Build the portable package with Zig
+        if: steps.sdk-package.outputs.cache-hit != 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          $prefix = Join-Path $env:RUNNER_TEMP 'emacs configured'
+          $profile = '${{ matrix.profile }}'
+          $nativeComp = ($profile -eq 'jit').ToString().ToLowerInvariant()
+          $externalGmp = ($profile -eq 'gmp').ToString().ToLowerInvariant()
+          zig build package-win32 -Doptimize=ReleaseSafe -Dinfo=false "-Ddeps-prefix=$env:EMACS_SDK" -Dwith-all=true "-Dwith-libgmp=$externalGmp" "-Dwith-native-compilation=$nativeComp" --prefix $prefix --summary all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Cache the package separately from runtime tests
+        if: steps.sdk-package.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/emacs configured/${{ env.EMACS_ZIP }}
+          key: ${{ steps.sdk-package.outputs.cache-primary-key }}
+      - name: Complete the GCC runtime SDK
+        if: matrix.profile == 'jit'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $work = Split-Path -Parent $env:EMACS_SDK
+          foreach ($line in (Get-Content -LiteralPath 'nt/zig/sdk-jit-runtime.sha256')) {
+            $sha, $name = $line -split '\s+'
+            if ($name -notmatch '^mingw-w64-ucrt-x86_64-[a-z0-9.%+_~-]+\.pkg\.tar\.zst$') {
+              throw "Invalid SDK package name: $name"
+            }
+            $archive = Join-Path $work $name
+            Invoke-WebRequest -Uri "https://repo.msys2.org/mingw/ucrt64/$name" -OutFile $archive
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha) {
+              throw "SHA-256 mismatch: $name"
+            }
+            & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $work 'ucrt64'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Verify the standalone libgccjit SDK
+        if: matrix.profile == 'jit'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = "$env:EMACS_SDK\bin;$env:EMACS_ZIG_DIR"
+          $probe = Join-Path $env:RUNNER_TEMP 'jit-probe.exe'
+          zig cc -target x86_64-windows-gnu "-I$env:EMACS_SDK/include" nt/zig/sdk-jit-probe.c "$env:EMACS_SDK/lib/libgccjit.dll.a" -o $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke-test the relocated package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:EMACS_TEST_SDK_PROFILE = '${{ matrix.profile }}'
+          $prefix = Join-Path $env:RUNNER_TEMP 'emacs configured'
+          $relocated = Join-Path $env:RUNNER_TEMP 'sdk smoke relocated'
+          Expand-Archive -LiteralPath (Join-Path $prefix $env:EMACS_ZIP) -DestinationPath $relocated
+          $env:Path = "$env:EMACS_SDK\bin;$env:EMACS_ZIG_DIR"
+          $exe = "$relocated/bin/emacs.exe"
+          $test = Join-Path $env:GITHUB_WORKSPACE 'nt/zig/sdk-smoke.el'
+          if ($env:EMACS_TEST_SDK_PROFILE -eq 'jit') {
+            $jitTest = Join-Path $env:GITHUB_WORKSPACE 'nt/zig/jit-smoke.el'
+            $env:EMACS_TEST_JIT_MODE = 'in-process'
+            & $exe -Q --batch -l $test -l $jitTest
+            $inProcess = $LASTEXITCODE
+            Write-Host "In-process ELN test exit: $inProcess"
+            # Probe the process path without involving the Lisp compiler.
+            & $exe -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/subprocess-smoke.el')
+            $spawn = $LASTEXITCODE
+            Write-Host "Emacs subprocess probe exit: $spawn"
+            if ($spawn -ne 0) {
+              $dbg = Join-Path $env:RUNNER_TEMP 'sdk-process-probe.exe'
+              zig cc -target x86_64-windows-gnu -municode nt/zig/sdk-process-probe.c -ldbghelp -o $dbg
+              if ($LASTEXITCODE -eq 0) {
+                & $dbg $exe (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/subprocess-smoke.el')
+              }
+            }
+            $env:EMACS_TEST_JIT_MODE = 'spawned'
+            & $exe -Q --batch -l $jitTest
+            $spawnedJit = $LASTEXITCODE
+            if ($inProcess -ne 0 -or $spawn -ne 0 -or $spawnedJit -ne 0) {
+              throw "JIT status: in-process=$inProcess subprocess=$spawn spawned=$spawnedJit"
+            }
+          } else {
+            & $exe -Q --batch -l $test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }

@@ -1541,7 +1541,10 @@ Used internally for the (major-mode MODE) context specializers."
      ;; the "cl-struct-*" variants which aren't inlined, so that dispatch can
      ;; take place without requiring cl-lib.
      (let ((class (cl--find-class type)))
-       (and (cl-typep class 'oclosure--class)
+       ;; This dispatcher runs while preloading cl-generic, before the
+       ;; runtime cl-typep autoloads are available.  Use the already
+       ;; loaded struct predicate instead of relying on compiler inlining.
+       (and (oclosure--class-p class)
             (list cl--generic-oclosure-generalizer))))
    (cl-call-next-method)))
 

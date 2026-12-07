@@ -1,0 +1,84 @@
+name: Native Zig optional features
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-optional-features:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [source, all, jit]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Read the upstream Emacs version
+        run: |
+          $versionLine = Select-String -LiteralPath configure.ac -Pattern '^AC_INIT\(\[GNU Emacs\], \[([0-9]+\.[0-9]+(?:\.[0-9]+)?)\]' | Select-Object -First 1
+          if (-not $versionLine) { throw 'GNU Emacs version missing from configure.ac' }
+          $version = $versionLine.Matches[0].Groups[1].Value
+          "EMACS_VERSION=$version" >> $env:GITHUB_ENV
+          "EMACS_ZIP=emacs-$version-x86_64-windows.zip" >> $env:GITHUB_ENV
+      - name: Fetch pinned Zig
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $work = Join-Path $env:RUNNER_TEMP 'zig-options'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $archive = Join-Path $work 'zig.zip'
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428') {
+            throw 'SHA-256 mismatch: Zig'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $work
+          "EMACS_ZIG_DIR=$(Join-Path $work 'zig-x86_64-windows-0.17.0')" >> $env:GITHUB_ENV
+      - name: Build, bundle and smoke-test the optional features
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          $prefix = Join-Path $env:RUNNER_TEMP 'configured Emacs'
+          $profile = '${{ matrix.profile }}'
+          $targets = @('package-win32')
+          $features = if ($profile -eq 'all') {
+            @('-Dwith-all=true', '-Dwith-libgmp=true')
+          } else {
+            @('-Dwith-zlib=true', '-Dwith-sqlite3=true', '-Dwith-tree-sitter=true')
+          }
+          if ($profile -eq 'jit') {
+            $targets += 'win32-jit-sdk'
+            $features += '-Dwith-native-compilation=true'
+          }
+          zig build @targets -Doptimize=ReleaseSafe -Dinfo=false -Dwith-small-ja-dic=true --prefix $prefix --summary all @features
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $probe = Join-Path $env:RUNNER_TEMP 'emacs-option-probe.dll'
+          zig cc -target x86_64-windows-gnu -shared "-I$prefix/include" nt/zig/options-module.c -o $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:EMACS_TEST_MODULE = $probe
+          $relocated = Join-Path $env:RUNNER_TEMP 'relocated optional Emacs'
+          Expand-Archive -LiteralPath (Join-Path $prefix $env:EMACS_ZIP) -DestinationPath $relocated
+          & "$relocated/bin/emacs.exe" -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/options-smoke.el')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($profile -eq 'all') {
+            $env:EMACS_TEST_SDK_PROFILE = 'all'
+            & "$relocated/bin/emacs.exe" -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/sdk-smoke.el')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if ($profile -eq 'jit') {
+            $sdk = Join-Path $prefix 'jit-sdk'
+            $env:Path = "$sdk/bin;$env:EMACS_ZIG_DIR"
+            $jitProbe = Join-Path $env:RUNNER_TEMP 'managed-jit-probe.exe'
+            zig cc -target x86_64-windows-gnu "-I$sdk/include" nt/zig/sdk-jit-probe.c "$sdk/lib/libgccjit.dll.a" -o $jitProbe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $jitProbe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $jitTest = Join-Path $env:GITHUB_WORKSPACE 'nt/zig/jit-smoke.el'
+            foreach ($mode in 'in-process', 'spawned') {
+              $env:EMACS_TEST_JIT_MODE = $mode
+              & "$relocated/bin/emacs.exe" -Q --batch -l $jitTest
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }

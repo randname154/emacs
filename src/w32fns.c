@@ -12096,7 +12096,11 @@ stack_overflow_handler (void)
     terminate_due_to_signal (SIGSEGV, 40);
 #ifdef _WIN64
   /* See ms-w32.h: MinGW64's longjmp crashes if invoked in this context.  */
+# ifdef __clang__
+  __builtin_longjmp ((void **) (void *) return_to_command_loop, 1);
+# else
   __builtin_longjmp (return_to_command_loop, 1);
+# endif
 #else
   sys_longjmp (return_to_command_loop, 1);
 #endif

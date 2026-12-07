@@ -2446,7 +2446,11 @@ random (void)
   /* rand_as183 () gives us 15 random bits...hack together 30 bits for
      Emacs with 32-bit EMACS_INT, and at least 31 bit for wider EMACS_INT.  */
 #if EMACS_INT_MAX > INT_MAX
-  return ((rand_as183 () << 30) | (rand_as183 () << 15) | rand_as183 ());
+  /* Only one more bit fits in the nonnegative int result.  Shifting the
+     full signed sample by 30 is undefined and traps in checked builds.  */
+  unsigned int high = rand_as183 () & 1u;
+  unsigned int middle = rand_as183 ();
+  return (high << 30) | (middle << 15) | rand_as183 ();
 #else
   return ((rand_as183 () << 15) | rand_as183 ());
 #endif
@@ -10583,8 +10587,21 @@ init_ntproc (int dumping)
   if (getenv ("PRELOAD_WINSOCK") != NULL)
     init_winsock (TRUE);
 
-  /* Initial preparation for subprocess support: replace our standard
-     handles with non-inheritable versions. */
+  /* Keep the standard handles out of subprocesses.  UCRT's _fdopen
+     creates a new FILE; it does not reinitialize stdin, stdout or stderr
+     after fclose.  Clear inheritance in place to preserve those streams.  */
+#ifdef _UCRT
+  {
+    DWORD const ids[] = { STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+                          STD_ERROR_HANDLE };
+    for (int i = 0; i < countof (ids); ++i)
+      {
+        HANDLE handle = GetStdHandle (ids[i]);
+        if (handle && handle != INVALID_HANDLE_VALUE)
+          SetHandleInformation (handle, HANDLE_FLAG_INHERIT, 0);
+      }
+  }
+#else
   {
 
 #ifdef _UCRT
@@ -10657,6 +10674,7 @@ init_ntproc (int dumping)
     _fdopen (2, "w");
 #endif	/* !_UCRT */
   }
+#endif
 
   /* unfortunately, atexit depends on implementation of malloc */
   /* atexit (term_ntproc); */

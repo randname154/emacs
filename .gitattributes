@@ -122,3 +122,6 @@ etc/NEWS* diff=news
 # This file contains in-line diffs, which can include trailing
 # whitespace.
 java/INSTALL -whitespace
+
+# Lisp local coding declarations may require Unix line endings.
+lisp/**/*.el text eol=lf

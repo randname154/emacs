@@ -1,0 +1,62 @@
+name: Native Windows bundled Lisp compilation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-native-lisp:
+    runs-on: windows-2022
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [preload, aot]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Read the upstream Emacs version
+        run: |
+          $versionLine = Select-String -LiteralPath configure.ac -Pattern '^AC_INIT\(\[GNU Emacs\], \[([0-9]+\.[0-9]+(?:\.[0-9]+)?)\]' | Select-Object -First 1
+          if (-not $versionLine) { throw 'GNU Emacs version missing from configure.ac' }
+          $version = $versionLine.Matches[0].Groups[1].Value
+          "EMACS_VERSION=$version" >> $env:GITHUB_ENV
+          "EMACS_ZIP=emacs-$version-x86_64-windows.zip" >> $env:GITHUB_ENV
+      - name: Install pinned Zig
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $archive = Join-Path $env:RUNNER_TEMP 'zig.zip'
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428') {
+            throw 'SHA-256 mismatch: Zig'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          "EMACS_ZIG_DIR=$(Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.0')" >> $env:GITHUB_ENV
+      - name: Build the native Lisp package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          $prefix = Join-Path $env:RUNNER_TEMP 'native Lisp install'
+          $mode = '${{ matrix.profile }}'
+          zig build package-win32 -Doptimize=ReleaseSafe -Dinfo=false -Dwith-zlib=true "-Dwith-native-compilation=$mode" -Dnative-jobs=4 -Dlive-build-output=true --prefix $prefix --summary all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke-test the relocated native Lisp package without GCC
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          $prefix = Join-Path $env:RUNNER_TEMP 'native Lisp install'
+          $mode = '${{ matrix.profile }}'
+          $dest = Join-Path $env:RUNNER_TEMP 'relocated native Lisp'
+          Expand-Archive -LiteralPath (Join-Path $prefix $env:EMACS_ZIP) -DestinationPath $dest
+          if (Test-Path -LiteralPath (Join-Path $dest 'jit-sdk')) { throw 'Unexpected GCC SDK inside portable ZIP' }
+          $env:EMACS_ZIG_TEST_NATIVE_MODE = $mode
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & (Join-Path $dest 'bin/emacs.exe') -Q --batch -l (Join-Path $env:GITHUB_WORKSPACE 'nt/zig/native-bundle-smoke.el')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }

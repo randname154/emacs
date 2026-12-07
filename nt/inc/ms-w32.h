@@ -196,7 +196,11 @@ typedef jmp_buf sigjmp_buf;
    handler, see https://sourceforge.net/p/mingw-w64/mailman/message/32421953/.
    This seems to be an unsolved problem in the MinGW64 runtime.  So we
    use the GCC intrinsics instead.  FIXME.  */
-#define sigsetjmp(j,m) __builtin_setjmp(j)
+# ifdef __clang__
+#  define sigsetjmp(j,m) __builtin_setjmp ((void **) (void *) (j))
+# else
+#  define sigsetjmp(j,m) __builtin_setjmp (j)
+# endif
 #else
 #define sigsetjmp(j,m) setjmp(j)
 #endif
@@ -282,6 +286,11 @@ char *sys_strerror (int);
 #define getpid    _getpid
 #define isatty    _isatty
 #define _longjmp  longjmp
+/* Do not mask modern MinGW's 64-bit POSIX alias in <io.h>.  */
+#if !defined lseek && !(defined __MINGW64_VERSION_MAJOR \
+                         && defined _FILE_OFFSET_BITS && _FILE_OFFSET_BITS == 64)
+#define lseek     _lseek
+#endif
 #define execvp    _execvp
 #include <stdint.h>		/* for intptr_t */
 extern intptr_t _execvp (const char *, char **);

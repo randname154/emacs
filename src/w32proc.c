@@ -924,6 +924,7 @@ alarm (int seconds)
 #endif
 }
 
+
 
 /* Here's an overview of how support for waiting more than 64 objects
    on MS-Windows.
@@ -1851,45 +1852,52 @@ new_child (void)
   child_process *cp;
   DWORD id;
 
-  for (cp = child_procs + (child_proc_count-1); cp >= child_procs; cp--)
-    if (!CHILD_ACTIVE (cp) && cp->procinfo.hProcess == NULL)
-      goto Initialize;
+  /* An empty table has no slot before its first element.  */
+  for (cp = child_procs + child_proc_count; cp > child_procs;)
+    {
+      --cp;
+      if (!CHILD_ACTIVE (cp) && cp->procinfo.hProcess == NULL)
+        goto Initialize;
+    }
   if (child_proc_count == MAX_CHILDREN)
     {
       int i = 0;
       child_process *dead_cp = NULL;
 
       DebPrint (("new_child: No vacant slots, looking for dead processes\n"));
-      for (cp = child_procs + (child_proc_count-1); cp >= child_procs; cp--)
-	if (!CHILD_ACTIVE (cp) && cp->procinfo.hProcess)
-	  {
-	    DWORD status = 0;
+      for (cp = child_procs + child_proc_count; cp > child_procs;)
+        {
+          --cp;
+          if (!CHILD_ACTIVE (cp) && cp->procinfo.hProcess)
+            {
+              DWORD status = 0;
 
-	    if (!GetExitCodeProcess (cp->procinfo.hProcess, &status))
-	      {
-		DebPrint (("new_child.GetExitCodeProcess: error %lu for PID %lu\n",
-			   GetLastError (), cp->procinfo.dwProcessId));
-		status = STILL_ACTIVE;
-	      }
-	    if (status != STILL_ACTIVE
-		|| WaitForSingleObject (cp->procinfo.hProcess, 0) == WAIT_OBJECT_0)
-	      {
-		DebPrint (("new_child: Freeing slot of dead process %d, fd %d\n",
-			   cp->procinfo.dwProcessId, cp->fd));
-		CloseHandle (cp->procinfo.hProcess);
-		cp->procinfo.hProcess = NULL;
-		CloseHandle (cp->procinfo.hThread);
-		cp->procinfo.hThread = NULL;
-		/* Free up to 2 dead slots at a time, so that if we
-		   have a lot of them, they will eventually all be
-		   freed when the tornado ends.  */
-		if (i == 0)
-		  dead_cp = cp;
-		else
-		  break;
-		i++;
-	      }
-	  }
+              if (!GetExitCodeProcess (cp->procinfo.hProcess, &status))
+                {
+                  DebPrint (("new_child.GetExitCodeProcess: error %lu for PID %lu\n",
+                             GetLastError (), cp->procinfo.dwProcessId));
+                  status = STILL_ACTIVE;
+                }
+              if (status != STILL_ACTIVE
+                  || WaitForSingleObject (cp->procinfo.hProcess, 0) == WAIT_OBJECT_0)
+                {
+                  DebPrint (("new_child: Freeing slot of dead process %d, fd %d\n",
+                             cp->procinfo.dwProcessId, cp->fd));
+                  CloseHandle (cp->procinfo.hProcess);
+                  cp->procinfo.hProcess = NULL;
+                  CloseHandle (cp->procinfo.hThread);
+                  cp->procinfo.hThread = NULL;
+                  /* Free up to 2 dead slots at a time, so that if we
+                     have a lot of them, they will eventually all be
+                     freed when the tornado ends.  */
+                  if (i == 0)
+                    dead_cp = cp;
+                  else
+                    break;
+                  i++;
+                }
+            }
+        }
       if (dead_cp)
 	{
 	  cp = dead_cp;
@@ -2016,10 +2024,13 @@ find_child_pid (DWORD pid)
 {
   child_process *cp;
 
-  for (cp = child_procs + (child_proc_count-1); cp >= child_procs; cp--)
-    if ((CHILD_ACTIVE (cp) || cp->procinfo.hProcess != NULL)
-	&& pid == cp->pid)
-      return cp;
+  for (cp = child_procs + child_proc_count; cp > child_procs;)
+    {
+      --cp;
+      if ((CHILD_ACTIVE (cp) || cp->procinfo.hProcess != NULL)
+          && pid == cp->pid)
+        return cp;
+    }
   return NULL;
 }
 
@@ -2319,19 +2330,20 @@ waitpid (pid_t pid, int *status, int options)
       int our_child = 0;
 
       /* We are requested to wait for a specific child.  */
-      for (cp = child_procs + (child_proc_count-1); cp >= child_procs; cp--)
-	{
-	  /* Some child_procs might be sockets; ignore them.  Also
-	     ignore subprocesses whose output is not yet completely
-	     read.  */
-	  if (CHILD_ACTIVE (cp)
-	      && cp->procinfo.hProcess
-	      && cp->pid == pid)
-	    {
-	      our_child = 1;
-	      break;
-	    }
-	}
+      for (cp = child_procs + child_proc_count; cp > child_procs;)
+        {
+          --cp;
+          /* Some child_procs might be sockets; ignore them.  Also
+             ignore subprocesses whose output is not yet completely
+             read.  */
+          if (CHILD_ACTIVE (cp)
+              && cp->procinfo.hProcess
+              && cp->pid == pid)
+            {
+              our_child = 1;
+              break;
+            }
+        }
       if (our_child)
 	{
 	  if (cp->fd < 0 || (fd_info[cp->fd].flags & FILE_AT_EOF) != 0)
@@ -2356,17 +2368,18 @@ waitpid (pid_t pid, int *status, int options)
     }
   else
     {
-      for (cp = child_procs + (child_proc_count-1); cp >= child_procs; cp--)
-	{
-	  if (CHILD_ACTIVE (cp)
-	      && cp->procinfo.hProcess
-	      && (cp->fd < 0 || (fd_info[cp->fd].flags & FILE_AT_EOF) != 0))
-	    {
-	      wait_hnd[nh] = cp->procinfo.hProcess;
-	      cps[nh] = cp;
-	      nh++;
-	    }
-	}
+      for (cp = child_procs + child_proc_count; cp > child_procs;)
+        {
+          --cp;
+          if (CHILD_ACTIVE (cp)
+              && cp->procinfo.hProcess
+              && (cp->fd < 0 || (fd_info[cp->fd].flags & FILE_AT_EOF) != 0))
+            {
+              wait_hnd[nh] = cp->procinfo.hProcess;
+              cps[nh] = cp;
+              nh++;
+            }
+        }
       if (nh == 0)
 	{
 	  /* Nothing to wait on, so fail.  */
@@ -3289,20 +3302,23 @@ sys_select (int nfds, SELECT_TYPE *rfds, SELECT_TYPE *wfds, SELECT_TYPE *efds,
 count_children:
   /* Add handles of child processes.  */
   nc = 0;
-  for (cp = child_procs + (child_proc_count-1); cp >= child_procs; cp--)
-    /* Some child_procs might be sockets; ignore them.  Also some
-       children may have died already, but we haven't finished reading
-       the process output; ignore them too.  */
-    if ((CHILD_ACTIVE (cp) && cp->procinfo.hProcess)
-	&& (cp->fd < 0
-	    || (fd_info[cp->fd].flags & FILE_SEND_SIGCHLD) == 0
-	    || (fd_info[cp->fd].flags & FILE_AT_EOF) != 0)
-	)
-      {
-	wait_hnd[nh + nc] = cp->procinfo.hProcess;
-	cps[nc] = cp;
-	nc++;
-      }
+  for (cp = child_procs + child_proc_count; cp > child_procs;)
+    {
+      --cp;
+      /* Some child_procs might be sockets; ignore them.  Also some
+         children may have died already, but we haven't finished reading
+         the process output; ignore them too.  */
+      if ((CHILD_ACTIVE (cp) && cp->procinfo.hProcess)
+          && (cp->fd < 0
+              || (fd_info[cp->fd].flags & FILE_SEND_SIGCHLD) == 0
+              || (fd_info[cp->fd].flags & FILE_AT_EOF) != 0)
+          )
+        {
+          wait_hnd[nh + nc] = cp->procinfo.hProcess;
+          cps[nc] = cp;
+          nc++;
+        }
+    }
 
   /* Nothing to look for, so we didn't find anything */
   if (nh + nc == 0)
@@ -3979,7 +3995,8 @@ socket connections still exist.  */)
   return term_winsock () ? Qt : Qnil;
 }
 
-
+
+
 /* Some miscellaneous functions that are Windows specific, but not GUI
    specific (ie. are applicable in terminal or batch mode as well).  */
 
@@ -4772,7 +4789,8 @@ w32_compare_strings (const char *s1, const char *s2, char *locname,
   return val - 2;
 }
 
-
+
+
 void
 syms_of_ntproc (void)
 {

@@ -1,0 +1,33 @@
+;;; options-smoke.el --- Exercise Windows optional library support -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(require 'cl-lib)
+(let ((features (split-string system-configuration-features)))
+  (dolist (feature '("ZLIB" "SQLITE3" "TREE_SITTER" "THREADS" "MODULES"))
+    (unless (member feature features)
+      (error "Generated configuration is missing %s" feature))))
+(let* ((blob (base64-decode-string "eJwLz8xLyS8vVojKTFdIS00sKS1KVUgqzcxJAQB6bwly"))
+       (buf (generate-new-buffer " *inflate*")))
+  (unwind-protect
+      (with-current-buffer buf
+        (set-buffer-multibyte nil)
+        (insert blob)
+        (unless (and (zlib-available-p) (zlib-decompress-region (point-min) (point-max))
+                     (equal (buffer-string) "Windows Zig feature build"))
+          (error "zlib did not decompress a real stream")))
+    (kill-buffer buf)))
+(unless (sqlite-available-p) (error "SQLite unavailable"))
+(let ((db (sqlite-open)))
+  (unwind-protect
+      (unless (equal (sqlite-select db "select 6*7") '((42)))
+        (error "SQLite did not execute a query"))
+    (sqlite-close db)))
+(require 'treesit)
+(unless (and (treesit-available-p) (integerp (treesit-library-abi-version)))
+  (error "Tree-sitter DLL did not load"))
+(unless (eq (thread-join (make-thread (lambda () 'worker-ready))) 'worker-ready)
+  (error "Lisp thread did not finish"))
+(unless (equal module-file-suffix ".dll") (error "Windows modules not enabled"))
+(let ((fixture (getenv "EMACS_TEST_MODULE")))
+  (unless (and fixture (module-load fixture) (eq (zig-options-module) 'zig-options-ok))
+    (error "Dynamic Emacs module did not load or return its value")))
+(princ "Verified native optional libraries, Lisp threads, and dynamic modules\n")

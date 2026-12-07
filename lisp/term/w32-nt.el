@@ -63,7 +63,7 @@
 	 '(png "libpng12d.dll" "libpng12.dll" "libpng3.dll" "libpng.dll"
 	       ;; these are libpng 1.2.8 from GTK+
 	       "libpng13d.dll" "libpng13.dll"))
-       '(tiff "libtiff-5.dll" "libtiff3.dll" "libtiff.dll")
+       '(tiff "libtiff-6.dll" "libtiff-5.dll" "libtiff3.dll" "libtiff.dll")
        (if (> libjpeg-version 62)
 	   ;; Versions of libjpeg after 6b are incompatible with
 	   ;; earlier versions, and each of versions 7, 8, and 9 is
@@ -86,14 +86,14 @@
 	   ;; "libgif-6.dll" below (giflib 4.x used 5 as the major API
 	   ;; version).  giflib5.dll is from the lua-files project,
 	   ;; and gif.dll is from luapower.
-	   '(gif "libgif-7.dll")
+	   '(gif "libgif-7.dll" "gif.dll")
 	 (if (>= libgif-version 50000)
 	     '(gif "libgif-6.dll" "giflib5.dll" "gif.dll")
 	 '(gif "libgif-5.dll" "giflib4.dll" "libungif4.dll" "libungif.dll")))
        '(svg "librsvg-2-2.dll")
        '(webp "libwebp-7.dll" "libwebp.dll")
        '(webpdemux "libwebpdemux-2.dll" "libwebpdemux.dll")
-       '(sqlite3 "libsqlite3-0.dll")
+       '(sqlite3 "libsqlite3-0.dll" "sqlite3.dll")
        '(gdk-pixbuf "libgdk_pixbuf-2.0-0.dll")
        '(glib "libglib-2.0-0.dll")
        '(gio "libgio-2.0-0.dll")
@@ -116,10 +116,10 @@
        (if (<= tree-sitter--library-abi 14)
            '(tree-sitter "libtree-sitter-0.24.dll"
                          "libtree-sitter.dll"
-                         "libtree-sitter-0.dll")
+                         "libtree-sitter-0.dll" "tree-sitter.dll")
          ;; Supported ABI 13..15
          '(tree-sitter "libtree-sitter-0.27.dll" "libtree-sitter-0.26.dll"
-                       "libtree-sitter-0.25.dll"))))
+                       "libtree-sitter-0.25.dll" "tree-sitter.dll"))))
 
 
 ;;;; Selections
