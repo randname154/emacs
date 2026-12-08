@@ -11,6 +11,7 @@ Remove-Item Env:EMACS_TRACY -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw 'Tracy enabled without opt-in, or editor failed' }
 
 $env:EMACS_TRACY = '1'
+$env:TRACY_NO_DBGHELP_INIT_LOAD = '1'
 $start = [Diagnostics.ProcessStartInfo]::new($Editor)
 $start.UseShellExecute = $false
 foreach ($argument in @('-Q', '--batch', '-l', $testFile, '-f', 'tracy-test-run')) {
@@ -55,6 +56,11 @@ $sampleStatus = @($messages -split "`n" | Where-Object {
 })
 if ($sampleStatus.Count -ne 1) { throw 'Missing Windows sampling capability message' }
 Write-Host $sampleStatus[0]
+$symbolStatus = @($messages -split "`n" | Where-Object { $_.Contains('Tracy symbols:') })
+$symbolStatus | ForEach-Object { Write-Host $_ }
+if (!$messages.Contains('Tracy symbols: DbgHelp ready; Emacs PDB resolved; query resolved')) {
+    throw 'The connected client did not resolve a real callstack query with the staged PDB'
+}
 $fileZones = @(& $csvexport -u -f 'Load Lisp file' $Output)
 if ($LASTEXITCODE -ne 0) { throw 'Failed to export Lisp load zones' }
 foreach ($file in @('tracy-ci-load-source.el', 'tracy-ci-require-feature.elc')) {

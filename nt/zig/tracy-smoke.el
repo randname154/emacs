@@ -83,6 +83,6 @@
         (error "unwinding failed to close the abandoned range")))
     (unless (tracy-zone-begin 'ci-close-at-exit)
       (error "could not open exit cleanup range"))
-    (sleep-for 0.20))
+    (sleep-for 1.20))
   (princ "Tracy live/inert smoke passed\n"))
 ;;; tracy-smoke.el ends here

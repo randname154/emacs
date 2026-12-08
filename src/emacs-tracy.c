@@ -31,6 +31,9 @@ bool emacs_tracy_enabled;
 extern uint64_t emacs_tracy_connection (void);
 #ifdef EMACS_TRACY_SAMPLING
 extern int emacs_tracy_sampling_active (void);
+extern unsigned emacs_tracy_symbol_state (const char **, const char **,
+                                          const char **);
+extern void emacs_tracy_symbol_reset_queries (void);
 #endif
 
 static struct symbol_location
@@ -302,6 +305,9 @@ mark_frames (void *unused)
   const uint64_t period = frame_budget_ticks ();
   uint64_t deadline = ticks (), last_slow = 0, connection = 0;
   bool pending = false;
+#ifdef EMACS_TRACY_SAMPLING
+  unsigned previous_symbols = UINT_MAX;
+#endif
   LONG last_ready = 0;
   for (;;)
     {
@@ -323,6 +329,11 @@ mark_frames (void *unused)
               TracyCFrameMark;
               deadline = now + period;
 #ifdef EMACS_TRACY_SAMPLING
+              previous_symbols = UINT_MAX;
+              emacs_tracy_symbol_reset_queries ();
+              /* Exercise online symbol replies even without ETW elevation. */
+              TracyCZoneNS (symbol_probe, "Tracy symbol probe", 8, true);
+              TracyCZoneEnd (symbol_probe);
               if (emacs_tracy_sampling_active ())
                 TracyCMessageL ("Emacs CPU stack sampling: Windows ETW active");
               else
@@ -330,6 +341,22 @@ mark_frames (void *unused)
 #endif
             }
         }
+#ifdef EMACS_TRACY_SAMPLING
+      if (epoch)
+        {
+          const char *dbghelp, *pdb, *query;
+          unsigned symbols = emacs_tracy_symbol_state (&dbghelp, &pdb, &query);
+          if (symbols != previous_symbols)
+            {
+              previous_symbols = symbols;
+              char text[160];
+              snprintf (text, sizeof text,
+                        "Tracy symbols: DbgHelp %s; Emacs PDB %s; query %s",
+                        dbghelp, pdb, query);
+              TracyCMessage (text, strlen (text));
+            }
+        }
+#endif
       if (epoch && (pending || now >= deadline))
         {
           if (!busy || (pending && ready != last_ready))
