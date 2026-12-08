@@ -7,16 +7,14 @@
 
 struct emacs_tracy_scope
 {
-  uint64_t previous, start;
-  const char *label;
+  uint64_t previous;
   TracyCZoneCtx zone;
 };
 
 void emacs_tracy_init (void);
 extern bool emacs_tracy_enabled;
-extern bool emacs_tracy_lisp_enabled;
-uint32_t emacs_tracy_lisp_enter (void);
-void emacs_tracy_lisp_leave (uint32_t, Lisp_Object);
+void syms_of_emacs_tracy (void);
+void emacs_tracy_unwind (specpdl_ref);
 void emacs_tracy_scope_begin (struct emacs_tracy_scope *,
                               const struct ___tracy_source_location_data *,
                               bool);
@@ -29,7 +27,7 @@ void emacs_tracy_scope_end (void *);
     {                                                                    \
       static const struct ___tracy_source_location_data location         \
         = { label, __func__, __FILE__, __LINE__, 0 };                      \
-      if (emacs_tracy_enabled || emacs_tracy_lisp_enabled)                                           \
+      if (emacs_tracy_enabled)                                           \
         {                                                                \
           record_unwind_protect_ptr (emacs_tracy_scope_end, &name##_scope);\
           emacs_tracy_scope_begin (&name##_scope, &location, active);      \
@@ -37,7 +35,7 @@ void emacs_tracy_scope_end (void *);
     }                                                                    \
   while (0)
 #define EMACS_TRACY_END(name)                                             \
-  do { if (emacs_tracy_enabled || emacs_tracy_lisp_enabled) unbind_to (name, Qnil); } while (0)
+  do { if (emacs_tracy_enabled) unbind_to (name, Qnil); } while (0)
 #else
 #define EMACS_TRACY_BEGIN(name, label, active) ((void) 0)
 #define EMACS_TRACY_END(name) ((void) 0)

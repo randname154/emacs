@@ -31,6 +31,8 @@ pub fn add(b: *std.Build, editor: *std.Build.Module) void {
     client.addCMacro("WINVER", "0x0A00");
     client.addCMacro("_WIN32_WINNT", "0x0A00");
     client.addCSourceFile(.{ .file = public.path(b, "TracyClient.cpp"), .flags = &.{"-std=c++20"} });
+    client.addIncludePath(public);
+    client.addCSourceFile(.{ .file = b.path("nt/zig/tracy-connection.cpp"), .flags = &.{"-std=c++20"} });
     for ([_][]const u8{ "ws2_32", "dbghelp", "secur32" }) |name|
         client.linkSystemLibrary(name, .{ .use_pkg_config = .no });
     editor.linkLibrary(b.addLibrary(.{ .name = "tracy-client", .root_module = client, .linkage = .static }));

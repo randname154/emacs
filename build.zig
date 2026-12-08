@@ -415,6 +415,7 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
         doc.addFileInput(b.path("src").path(b, input.source));
     }
     gen.addArg("-g");
+    const with_tracy = b.option(bool, "with-tracy", "Compile the optional Tracy profiler client") orelse false;
     const extra = options.extraSources(b);
     const filenames = b.allocator.alloc([]const u8, doc_sources.len + extra.len) catch @panic("OOM");
     @memcpy(filenames[0..doc_sources.len], &doc_sources);
@@ -434,6 +435,12 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
         gen.addFileInput(b.path("src").path(b, c));
         doc.addFileInput(b.path("src").path(b, c));
     }
+    if (with_tracy) {
+        for ([_]*std.Build.Step.Run{ gen, doc }) |scan| {
+            scan.addArg("emacs-tracy.o");
+            scan.addFileInput(b.path("src/emacs-tracy.c"));
+        }
+    }
     const doc_out = doc.captureStdOut(.{});
     doc_data.dependOn(&b.addInstallFile(doc_out, b.fmt("share/emacs/{s}/etc/DOC", .{version.text})).step);
     const headers = b.addWriteFiles();
@@ -450,7 +457,7 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     module.addIncludePath(headers.getDirectory());
     module.addConfigHeader(paths);
     module.addCMacro("emacs", "1");
-    if (b.option(bool, "with-tracy", "Compile the optional Tracy profiler client") orelse false)
+    if (with_tracy)
         @import("nt/zig/tracy.zig").add(b, module);
     module.addCSourceFiles(.{
         .root = b.path("src"),

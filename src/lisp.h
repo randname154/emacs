@@ -812,6 +812,12 @@ struct Lisp_Symbol
 	 special (with `defvar' etc), and shouldn't be lexically bound.  */
       bool_bf declared_special : 1;
 
+#ifdef EMACS_TRACY
+      /* Index into the fixed Tracy source-location pool, or zero.
+         Fits in alignment padding on Windows x64.  */
+      uint32_t tracy_location;
+#endif
+
       /* The symbol's name, as a Lisp string.  */
       Lisp_Object name;
 
@@ -837,6 +843,9 @@ struct Lisp_Symbol
   } u;
 };
 static_assert (GCALIGNED (struct Lisp_Symbol));
+#ifdef EMACS_TRACY
+static_assert (offsetof (struct Lisp_Symbol, u.s.name) == 8);
+#endif
 
 /* Declare a Lisp-callable function.  The MAXARGS parameter has the same
    meaning as in the DEFUN macro, and is used to construct a prototype.  */
@@ -3776,9 +3785,9 @@ grow_specpdl (void)
 }
 
 #ifdef EMACS_TRACY
-extern bool emacs_tracy_lisp_enabled;
-extern uint32_t emacs_tracy_lisp_enter (void);
-extern void emacs_tracy_lisp_leave (uint32_t, Lisp_Object);
+extern bool emacs_tracy_enabled;
+extern uint32_t emacs_tracy_lisp_enter (Lisp_Object);
+extern void emacs_tracy_lisp_leave (uint32_t);
 static_assert (offsetof (union specbinding, bt.function) == 8);
 #endif
 
@@ -3787,7 +3796,7 @@ finish_backtrace (union specbinding *pdl)
 {
 #ifdef EMACS_TRACY
   if (pdl->bt.tracy_token)
-    emacs_tracy_lisp_leave (pdl->bt.tracy_token, pdl->bt.function);
+    emacs_tracy_lisp_leave (pdl->bt.tracy_token);
 #endif
 }
 
@@ -3811,7 +3820,7 @@ record_in_backtrace (Lisp_Object function, Lisp_Object *args, ptrdiff_t nargs)
   specpdl_ptr->bt.nargs = nargs;
 #ifdef EMACS_TRACY
   specpdl_ptr->bt.tracy_token
-    = emacs_tracy_lisp_enabled ? emacs_tracy_lisp_enter () : 0;
+    = emacs_tracy_enabled ? emacs_tracy_lisp_enter (function) : 0;
 #endif
   grow_specpdl ();
 

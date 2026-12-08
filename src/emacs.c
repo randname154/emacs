@@ -2481,6 +2481,9 @@ android_emacs_init (int argc, char **argv, char *dump_file)
       syms_of_xwidget ();
       syms_of_threads ();
       syms_of_profiler ();
+#ifdef EMACS_TRACY
+      syms_of_emacs_tracy ();
+#endif
       syms_of_pdumper ();
       syms_of_json ();
 

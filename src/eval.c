@@ -23,6 +23,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <limits.h>
 #include <stdlib.h>
 #include "lisp.h"
+#include "emacs-tracy.h"
 #include "blockinput.h"
 #include "commands.h"
 #include "keyboard.h"
@@ -1474,6 +1475,9 @@ unwind_to_catch (struct handler *catch, enum nonlocal_exit type,
   while (! last_time);
 
   eassert (handlerlist == catch);
+#ifdef EMACS_TRACY
+  emacs_tracy_unwind (catch->pdlcount);
+#endif
 
   lisp_eval_depth = catch->f_lisp_eval_depth;
   set_act_rec (current_thread, catch->act_rec);

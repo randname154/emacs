@@ -226,50 +226,47 @@ implemented by this Zig graph.
 
 ### Optional Tracy profiling
 
+Build the full Windows x64 portable ZIP, including bundled optional DLLs,
+native Lisp and the Info manuals:
+
 ```powershell
-zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe
+zig build package-win32 -Dwith-tracy=true -Dprofile=upstream -Dwith-native-compilation=aot -Dinfo=true -Doptimize=ReleaseSafe
 $env:EMACS_TRACY = '1'
-$env:EMACS_TRACY_LISP_TRACE = "$PWD\lisp-trace.tsv" # optional, independently enabled
-.\zig-out\bin\runemacs.exe -Q
+.\zig-out\bin\runemacs.exe
 ```
 
-Tracy 0.14.1 is built statically by Zig from a SHA-256-pinned source archive.
-Use `-Dtracy-archive=<absolute file>` to build offline with the same archive.
-Ordinary builds do not compile or link a profiler. Even in an instrumented
-build, the client and its additional heartbeat thread start only with
-`EMACS_TRACY=1`. The client listens on localhost only, does not broadcast
-discovery, and does not collect OS call stacks.
+The portable ZIP is in `zig-out`. Tracy 0.14.1 is built statically by Zig
+from a SHA-256-pinned source archive; `-Dtracy-archive=<absolute file>`
+uses an exact offline mirror. Normal builds do not include Tracy. When
+compiled in, `EMACS_TRACY=1` starts a localhost-only on-demand Tracy
+client. Connect the Tracy 0.14.1 viewer to localhost. There is no separate
+Lisp switch or file exporter.
 
-Connect the Tracy 0.14.1 viewer to localhost. The main thread shows key
-sequence handling, pre/post-command hooks, command dispatch, redisplay, GC
-and the input/process I/O wait. The independent 60 Hz heartbeat is a
-reference grid, **not** the editor's actual frame rate. It uses monotonic
-deadlines and skips missed ticks, rather than emitting a burst of late
-markers. It plots the age of instrumented main-thread work and flags spans
-above 16.67 ms observed on a tick; an explicit select wait suspends the
-busy clock. Compare the plot with the zones: this is a stall indicator for
-covered editor work, not a measure of every interval the OS descheduled
-the main thread.
+The main thread shows key sequence handling, pre/post-command hooks,
+command dispatch, redisplay, GC, input/process waits and Lisp calls that
+have an Emacs backtrace frame. The separate 60 Hz heartbeat is a reference
+grid, not a render loop. It flags observed main-thread spans longer than
+16.67 ms and excludes intentional select waits. Lisp symbols cache an
+index in a fixed process-lifetime source-location pool; no per-call heap
+allocation or hash lookup is needed by the Emacs instrumentation. The
+Tracy recorder still has its own queue and overhead. Anonymous functions
+and symbols beyond the fixed pool use generic labels; native-inlined
+calls without backtrace frames are not covered.
 
-The separately enabled Lisp recorder reuses the main thread's existing
-`specpdl` backtrace frames, including returns, throws and errors. A call
-takes two QPC reads and writes to fixed-size storage; no per-call heap
-allocation, hash lookup, or file I/O. It retains 65,536 completed intervals:
-older intervals are overwritten and the output reports this. Symbol names
-are copied (up to 64 bytes); anonymous functions are marked and object
-pointers are never retained. Direct/native calls and inlined operations
-that do not create an Emacs backtrace frame are not covered.
+You can add custom ranges in your init file. Use the token returned by
+`tracy-zone-begin` with `tracy-zone-end`; nil or stale tokens are harmless:
 
-On normal exit, the raw capture is written to the requested file. It is
-separate from the live Tracy stream: dynamic Tracy zone text/names would
-allocate in the Lisp hot path. It includes command/GC/redisplay intervals
-and, when the client is enabled, heartbeat ticks on the same clock as the
-Lisp calls. Convert it for Perfetto/Chrome Trace with:
-
-```powershell
-python nt/zig/tracy-lisp-trace.py lisp-trace.tsv lisp-trace.json
+```elisp
+(let ((token (and (fboundp 'tracy-zone-begin)
+                  (tracy-zone-begin "my-init"))))
+  (unwind-protect
+      (load "my-extra-config")
+    (when token (tracy-zone-end token))))
 ```
 
-If you prefer the Tracy viewer, use the
-[Tracy Chrome importer](https://github.com/wolfpld/tracy/blob/v0.14.1/manual/tracy.md#trace-import)
-to run `tracy-import-chrome lisp-trace.json lisp-trace.tracy`.
+Custom ranges appear in Tracy on their own named interval tracks, so they
+can span any number of normal CPU zones. The two Lisp marker functions
+are not themselves recorded as call zones. On non-local exits the C
+runtime closes abandoned ranges across the unwound boundary; normal exit
+closes remaining ranges. A reconnect invalidates tokens from the previous
+capture. Use `unwind-protect` when possible.

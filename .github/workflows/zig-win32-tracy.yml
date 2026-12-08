@@ -8,7 +8,11 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 50
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [smoke, full]
     defaults:
       run:
         shell: pwsh
@@ -25,12 +29,32 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           "EMACS_ZIG_DIR=$(Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.0')" >> $env:GITHUB_ENV
       - name: Build instrumented portable Emacs
+        env:
+          BUILD_PROFILE: ${{ matrix.profile }}
         run: |
           $ErrorActionPreference = 'Stop'
           $env:Path = $env:EMACS_ZIG_DIR
-          zig build package-win32 -Dwith-tracy=true -Dinfo=false -Doptimize=ReleaseSafe -Dlive-build-output=true --summary all
+          $profile = if ($env:BUILD_PROFILE -eq 'full') {
+            @('-Dprofile=upstream', '-Dwith-native-compilation=aot', '-Dinfo=true')
+          } else {
+            @('-Dinfo=false')
+          }
+          zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe -Dlive-build-output=true @profile --summary all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run disabled, Lisp-only and Tracy-enabled smoke tests from extracted ZIP
+      - name: Fetch the pinned official Tracy capture tools
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'tracy-0.14.1.zip'
+          Invoke-WebRequest -Uri 'https://github.com/wolfpld/tracy/releases/download/v0.14.1/windows-0.14.1.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'f7499d74914aa3ba94a2c1ce72f36477d7b61d9d0f7c9790e05274c258c97fb5') {
+            throw 'Tracy capture tool archive SHA-256 mismatch'
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'tracy-cli'
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          "TRACY_CLI=$dir" >> $env:GITHUB_ENV
+      - name: Validate the relocated ZIP through an actual on-demand capture
+        env:
+          BUILD_PROFILE: ${{ matrix.profile }}
         run: |
           $ErrorActionPreference = 'Stop'
           $zip = @(Get-ChildItem -LiteralPath zig-out -Filter 'emacs-*-x86_64-windows.zip')
@@ -38,33 +62,37 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'relocated Tracy editor'
           Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $dest
           $editor = Join-Path $dest 'bin/emacs.exe'
-          $trace = Join-Path $env:RUNNER_TEMP 'lisp trace.tsv'
-          Remove-Item Env:EMACS_TRACY, Env:EMACS_TRACY_LISP_TRACE -ErrorAction SilentlyContinue
-          $env:EMACS_TRACY_TEST_BUSY = '1'
-          Write-Host 'Profilers disabled: exercise the command and unwind paths'
-          & $editor -Q --batch -l nt/zig/tracy-smoke.el
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host 'Lisp recorder only: verify the trace file and call stack'
-          $env:EMACS_TRACY_LISP_TRACE = $trace
-          & $editor -Q --batch -l nt/zig/tracy-smoke.el
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python nt/zig/tracy-lisp-trace.py $trace "$trace.json" --check-smoke
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host 'Tracy client only: start the client and exit normally'
-          Remove-Item Env:EMACS_TRACY_LISP_TRACE
-          $env:EMACS_TRACY = '1'
-          & $editor -Q --batch --eval '(progn (princ "Tracy command line reached") (sleep-for 0.1))'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host 'Combined mode: observe a stall and match events on the same timeline'
-          Remove-Item -LiteralPath $trace
-          $env:EMACS_TRACY_LISP_TRACE = $trace
-          & $editor -Q --batch -l nt/zig/tracy-smoke.el --eval '(sleep-for 0.1)'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python nt/zig/tracy-lisp-trace.py $trace "$trace.json" --check-smoke --check-heartbeat
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:BUILD_PROFILE -eq 'full') {
+            $env:EMACS_ZIG_TEST_NATIVE_MODE = 'aot'
+            $before = $env:Path
+            $env:Path = $env:EMACS_ZIG_DIR
+            try {
+              & $editor -Q --batch -l nt/zig/native-bundle-smoke.el
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally {
+              $env:Path = $before
+            }
+            $manifest = Join-Path $env:RUNNER_TEMP 'tracy-package-inventory.tsv'
+            python nt/zig/package-inventory.py $zip[0].FullName --manifest $manifest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $rows = Import-Csv -LiteralPath $manifest -Delimiter "`t"
+            foreach ($category in 'DLL','native Lisp (.eln)','manuals') {
+              if (-not ($rows | Where-Object { $_.category -eq $category })) {
+                throw "Full package missing $category"
+              }
+            }
+          }
+          ./nt/zig/tracy-ci.ps1 -Editor $editor -Tools $env:TRACY_CLI -Output (Join-Path $env:RUNNER_TEMP 'emacs-live.tracy')
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.profile == 'full'
         with:
-          name: emacs-32-tracy-windows-x64
+          name: emacs-32-full-aot-tracy-windows-x64
           path: zig-out/emacs-*-x86_64-windows.zip
           if-no-files-found: error
           compression-level: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: success()
+        with:
+          name: emacs-live-tracy-${{ matrix.profile }}
+          path: ${{ runner.temp }}/emacs-live.tracy
+          if-no-files-found: error
