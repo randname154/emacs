@@ -64,6 +64,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $zip = @(Get-ChildItem -LiteralPath zig-out -Filter 'emacs-*-x86_64-windows.zip')
           if ($zip.Count -ne 1) { throw 'Expected instrumented portable ZIP' }
+          $manifest = Join-Path $env:RUNNER_TEMP 'tracy-package-inventory.tsv'
+          python nt/zig/package-inventory.py $zip[0].FullName --require-deflate --manifest $manifest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dest = Join-Path $env:RUNNER_TEMP 'relocated Tracy editor'
           Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath $dest
           $editor = Join-Path $dest 'bin/emacs.exe'
@@ -77,9 +80,6 @@ jobs:
             } finally {
               $env:Path = $before
             }
-            $manifest = Join-Path $env:RUNNER_TEMP 'tracy-package-inventory.tsv'
-            python nt/zig/package-inventory.py $zip[0].FullName --manifest $manifest
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $rows = Import-Csv -LiteralPath $manifest -Delimiter "`t"
             foreach ($category in 'DLL','native Lisp (.eln)','manuals') {
               if (-not ($rows | Where-Object { $_.category -eq $category })) {
@@ -94,7 +94,7 @@ jobs:
           name: emacs-32-full-aot-tracy-windows-x64
           path: zig-out/emacs-*-x86_64-windows.zip
           if-no-files-found: error
-          compression-level: 1
+          compression-level: 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success()
         with:

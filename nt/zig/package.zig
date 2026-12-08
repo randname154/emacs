@@ -2,8 +2,16 @@
 //! Write a portable, deterministic ZIP with no external packager.
 const std = @import("std");
 const zip = std.zip;
+const flate = std.compress.flate;
 const Dir = std.Io.Dir;
-const Entry = struct { name: []const u8, size: u32, crc: u32, offset: u32 };
+const Entry = struct {
+    name: []const u8,
+    method: zip.CompressionMethod,
+    compressed_size: u32,
+    size: u32,
+    crc: u32,
+    offset: u32,
+};
 
 pub fn main(init: std.process.Init) !void {
     const a = init.arena.allocator();
@@ -41,6 +49,9 @@ pub fn main(init: std.process.Init) !void {
     const w = &file_writer.interface;
     var offset: u32 = 0;
     var entries: std.ArrayList(Entry) = .empty;
+    var compressed = try std.Io.Writer.Allocating.initCapacity(init.gpa, 64 * 1024);
+    defer compressed.deinit();
+    var window: [flate.max_window_len]u8 = undefined;
     // UTC 1980-01-01 and UTF-8 names. Files larger than 4 GiB are not
     // required by this distribution, and are rejected rather than truncated.
     const date = 33;
@@ -53,24 +64,41 @@ pub fn main(init: std.process.Init) !void {
         const n = std.math.cast(u16, name.len) orelse return error.ZipPathTooLong;
         const size: u32 = @intCast(data.len);
         const crc = std.hash.Crc32.hash(data);
-        try entries.append(a, .{ .name = name, .size = size, .crc = crc, .offset = offset });
+        // ZIP method 8 uses raw DEFLATE, not a zlib or gzip container.
+        compressed.clearRetainingCapacity();
+        var deflate = try flate.Compress.init(&compressed.writer, &window, .raw, .default);
+        try deflate.writer.writeAll(data);
+        try deflate.finish();
+        // Incompressible files are smaller as stored entries.
+        const encoded = compressed.written();
+        const method: zip.CompressionMethod = if (encoded.len < data.len) .deflate else .store;
+        const payload = if (method == .deflate) encoded else data;
+        const payload_size: u32 = @intCast(payload.len);
+        try entries.append(a, .{
+            .name = name,
+            .method = method,
+            .compressed_size = payload_size,
+            .size = size,
+            .crc = crc,
+            .offset = offset,
+        });
         const h: zip.LocalFileHeader = .{
             .signature = zip.local_file_header_sig,
             .version_needed_to_extract = 20,
             .flags = @bitCast(flags),
-            .compression_method = .store,
+            .compression_method = method,
             .last_modification_time = 0,
             .last_modification_date = date,
             .crc32 = crc,
-            .compressed_size = size,
+            .compressed_size = payload_size,
             .uncompressed_size = size,
             .filename_len = n,
             .extra_len = 0,
         };
         try w.writeAll(std.mem.asBytes(&h));
         try w.writeAll(name);
-        try w.writeAll(data);
-        offset = try std.math.add(u32, offset, @sizeOf(zip.LocalFileHeader) + @as(u32, n) + size);
+        try w.writeAll(payload);
+        offset = try std.math.add(u32, offset, @sizeOf(zip.LocalFileHeader) + @as(u32, n) + payload_size);
     }
     const start = offset;
     for (entries.items) |e| {
@@ -80,11 +108,11 @@ pub fn main(init: std.process.Init) !void {
             .version_made_by = 20,
             .version_needed_to_extract = 20,
             .flags = @bitCast(flags),
-            .compression_method = .store,
+            .compression_method = e.method,
             .last_modification_time = 0,
             .last_modification_date = date,
             .crc32 = e.crc,
-            .compressed_size = e.size,
+            .compressed_size = e.compressed_size,
             .uncompressed_size = e.size,
             .filename_len = n,
             .extra_len = 0,

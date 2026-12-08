@@ -22,7 +22,8 @@ zig build package-win32 --summary all
 The install layout has `bin/emacs.exe`, its exact matching
 `bin/emacs.pdmp`, `bin/runemacs.exe`, clients and utilities, and the Lisp
 and data under `share/emacs/<version>`. `package-win32` archives that tree as
-`emacs-<version>-x86_64-windows.zip`; extract it wherever it will be used, then
+`emacs-<version>-x86_64-windows.zip` using standard ZIP Deflate compression.
+Extract it wherever it will be used, then
 run `bin/runemacs.exe`. It does not change the registry. Use a fresh
 `--prefix` for distribution so stale files from earlier builds do not
 enter the ZIP.

@@ -44,7 +44,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=pathlib.Path)
     parser.add_argument("--manifest", type=pathlib.Path)
+    parser.add_argument("--require-deflate", action="store_true",
+                        help="require real compression and verify the ZIP's CRCs")
     args = parser.parse_args()
+    if args.require_deflate:
+        if not args.source.is_file():
+            parser.error("--require-deflate requires a ZIP file")
+        with zipfile.ZipFile(args.source) as archive:
+            if not any(info.compress_type == zipfile.ZIP_DEFLATED
+                       and info.compress_size < info.file_size
+                       for info in archive.infolist()):
+                parser.error("portable ZIP has no compressed entries")
+            if bad := archive.testzip():
+                parser.error(f"invalid CRC for {bad}")
     totals = collections.defaultdict(lambda: [0, 0, 0])
     lines = ["category\tbytes\tstored_bytes\tpath"]
     for path, size, stored in inventory(args.source):
