@@ -251,7 +251,9 @@ $env:EMACS_TRACY = '1'
 .\zig-out\bin\runemacs.exe
 ```
 
-The portable ZIP is in `zig-out`. Tracy 0.15.0 is built statically by Zig
+The portable ZIP is in `zig-out`. Live editor and manual build output is\nenabled by default; use `-Dlive-build-output=false` for quiet, cacheable\nstaging steps.
+
+Tracy 0.15.0 is built statically by Zig
 from a SHA-256-pinned source archive; `-Dtracy-archive=<absolute file>`
 uses an exact offline mirror. Normal builds do not include Tracy. When
 compiled in, `EMACS_TRACY=1` starts a localhost-only on-demand Tracy

@@ -55,7 +55,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:Path = $env:EMACS_ZIG_DIR
           $buildOptions = $env:DEP_FLAGS -split ' '
-          zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe -Dlive-build-output=true @buildOptions --summary all
+          zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe @buildOptions --summary all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate the relocated ZIP through an actual on-demand capture
         env:

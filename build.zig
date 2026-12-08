@@ -19,7 +19,7 @@ pub fn build(b: *std.Build) void {
     const version = Version.read(b);
     const optimize = b.standardOptimizeOption(.{});
     const options = Options.parse(b);
-    const live_output = b.option(bool, "live-build-output", "Stream editor and manual output for CI diagnostics (reruns those steps)") orelse false;
+    const live_output = b.option(bool, "live-build-output", "Stream editor and manual output for CI diagnostics (reruns those steps)") orelse true;
     const archives = Win32Deps.Archives.init(b);
     const managed = ManagedDeps.add(b, target, options, archives);
     const with_tracy = b.option(bool, "with-tracy", "Compile the optional Tracy profiler client") orelse false;
