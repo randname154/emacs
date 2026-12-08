@@ -19,6 +19,7 @@ void emacs_tracy_scope_begin (struct emacs_tracy_scope *,
                               const struct ___tracy_source_location_data *,
                               bool);
 void emacs_tracy_scope_end (void *);
+void emacs_tracy_command_work (bool);
 void emacs_tracy_scope_text (struct emacs_tracy_scope *, Lisp_Object);
 
 #define EMACS_TRACY_BEGIN(name, label, active)                           \
@@ -35,12 +36,15 @@ void emacs_tracy_scope_text (struct emacs_tracy_scope *, Lisp_Object);
         }                                                                \
     }                                                                    \
   while (0)
+#define EMACS_TRACY_COMMAND_WORK(busy)                                    \
+  do { if (emacs_tracy_enabled) emacs_tracy_command_work (busy); } while (0)
 #define EMACS_TRACY_TEXT(name, text)                                      \
   do { if (name##_scope.zone.active)                                      \
          emacs_tracy_scope_text (&name##_scope, text); } while (0)
 #define EMACS_TRACY_END(name)                                             \
   do { if (emacs_tracy_enabled) unbind_to (name, Qnil); } while (0)
 #else
+#define EMACS_TRACY_COMMAND_WORK(busy) ((void) (busy))
 #define EMACS_TRACY_BEGIN(name, label, active) ((void) 0)
 #define EMACS_TRACY_TEXT(name, text) ((void) 0)
 #define EMACS_TRACY_END(name) ((void) 0)

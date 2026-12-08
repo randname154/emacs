@@ -1312,7 +1312,7 @@ some_mouse_moved (void)
 
 enum { READ_KEY_ELTS = 30 };
 static int read_key_sequence (Lisp_Object *, Lisp_Object,
-                              bool, bool, bool, bool, bool);
+                              bool, bool, bool, bool, bool, bool);
 static void adjust_point_for_property (ptrdiff_t, bool);
 
 static Lisp_Object
@@ -1422,9 +1422,12 @@ command_loop_1 (void)
       /* Read next key sequence; i gets its length.  */
       raw_keybuf_count = 0;
       Lisp_Object keybuf[READ_KEY_ELTS];
+      bool tracy_command_input = NILP (Vexecuting_kbd_macro);
       EMACS_TRACY_BEGIN (tracy_keys, "Read key sequence", true);
       int i = read_key_sequence (keybuf, Qnil, false, true, true, false,
-				 false);
+                                 false, tracy_command_input);
+      if (tracy_command_input && i > 0)
+        EMACS_TRACY_COMMAND_WORK (true);
       EMACS_TRACY_END (tracy_keys);
 
       /* A filter may have run while we were reading the input.  */
@@ -1708,7 +1711,7 @@ read_menu_command (void)
 
   Lisp_Object keybuf[READ_KEY_ELTS];
   int i = read_key_sequence (keybuf, Qnil, false, true, true, true,
-			     false);
+			     false, false);
 
   unbind_to (count, Qnil);
 
@@ -2576,7 +2579,8 @@ read_decoded_event_from_main_queue (struct timespec *end_time,
 static Lisp_Object
 read_char (int commandflag, Lisp_Object map,
 	   Lisp_Object prev_event,
-	   bool *used_mouse_menu, struct timespec *end_time)
+	   bool *used_mouse_menu, struct timespec *end_time,
+           bool tracy_command_input)
 {
   Lisp_Object c;
   sys_jmp_buf local_getcjmp;
@@ -2599,6 +2603,8 @@ read_char (int commandflag, Lisp_Object map,
 
   if (CONSP (Vunread_post_input_method_events))
     {
+      if (tracy_command_input)
+        EMACS_TRACY_COMMAND_WORK (false);
       c = XCAR (Vunread_post_input_method_events);
       Vunread_post_input_method_events
 	= XCDR (Vunread_post_input_method_events);
@@ -2620,6 +2626,8 @@ read_char (int commandflag, Lisp_Object map,
 
   if (CONSP (Vunread_command_events))
     {
+      if (tracy_command_input)
+        EMACS_TRACY_COMMAND_WORK (false);
       bool was_disabled = false;
 
       c = XCAR (Vunread_command_events);
@@ -2664,6 +2672,8 @@ read_char (int commandflag, Lisp_Object map,
 
   if (CONSP (Vunread_input_method_events))
     {
+      if (tracy_command_input)
+        EMACS_TRACY_COMMAND_WORK (false);
       c = XCAR (Vunread_input_method_events);
       Vunread_input_method_events = XCDR (Vunread_input_method_events);
 
@@ -2704,6 +2714,8 @@ read_char (int commandflag, Lisp_Object map,
 
   if (!NILP (unread_switch_frame))
     {
+      if (tracy_command_input)
+        EMACS_TRACY_COMMAND_WORK (false);
       c = unread_switch_frame;
       unread_switch_frame = Qnil;
 
@@ -2748,6 +2760,11 @@ read_char (int commandflag, Lisp_Object map,
 	echo_message_buffer = echo_area_buffer[0];
 
     }
+
+  /* Deferred redisplay for the previous command belongs to that command's
+     frame. Here we can fetch the next input without waiting for queue drain. */
+  if (tracy_command_input)
+    EMACS_TRACY_COMMAND_WORK (false);
 
   /* Message turns off echoing unless more keystrokes turn it on again.
 
@@ -3428,7 +3445,7 @@ read_char (int commandflag, Lisp_Object map,
       cancel_echoing ();
       do
 	{
-	  c = read_char (0, Qnil, Qnil, 0, NULL);
+	  c = read_char (0, Qnil, Qnil, 0, NULL, false);
 	  c_volatile = c;
 	  if (EVENT_HAS_PARAMETERS (c)
 	      && EQ (EVENT_HEAD_KIND (EVENT_HEAD (c)), Qmouse_click))
@@ -3443,7 +3460,7 @@ read_char (int commandflag, Lisp_Object map,
 	{
 	  cancel_echoing ();
 	  do
-	    c_volatile = c = read_char (0, Qnil, Qnil, 0, NULL);
+	    c_volatile = c = read_char (0, Qnil, Qnil, 0, NULL, false);
 	  while (BUFFERP (c));
 	}
     }
@@ -10961,7 +10978,7 @@ read_char_minibuf_menu_prompt (int commandflag,
       orig_defn_macro = KVAR (current_kboard, defining_kbd_macro);
       kset_defining_kbd_macro (current_kboard, Qnil);
       do
-	obj = read_char (commandflag, Qnil, Qt, 0, NULL);
+	obj = read_char (commandflag, Qnil, Qt, 0, NULL, false);
       while (BUFFERP (obj));
       kset_defining_kbd_macro (current_kboard, orig_defn_macro);
 
@@ -11225,7 +11242,7 @@ read_filtered_event (bool no_switch_frame, bool ascii_required,
  retry:
   do
     val = read_char (0, Qnil, (input_method ? Qnil : Qt), 0,
-		     NUMBERP (seconds) ? &end_time : NULL);
+		     NUMBERP (seconds) ? &end_time : NULL, false);
   while (FIXNUMP (val) && XFIXNUM (val) == -2); /* wrong_kboard_jmpbuf */
 
   if (BUFFERP (val))
@@ -11497,7 +11514,7 @@ static int
 read_key_sequence (Lisp_Object *keybuf, Lisp_Object prompt,
 		   bool dont_downcase_last, bool can_return_switch_frame,
 		   bool fix_current_buffer, bool prevent_redisplay,
-		   bool disable_text_conversion_p)
+		   bool disable_text_conversion_p, bool tracy_command_input)
 {
   specpdl_ref count = SPECPDL_INDEX ();
 
@@ -11819,7 +11836,8 @@ read_key_sequence (Lisp_Object *keybuf, Lisp_Object prompt,
 	       redisplay in read_char and its subroutines.  */
 	    key = read_char (prevent_redisplay ? -2 : NILP (prompt),
 		             current_binding, last_nonmenu_event,
-                             &used_mouse_menu, NULL);
+                             &used_mouse_menu, NULL,
+                             tracy_command_input && t == 0);
 	    used_mouse_menu_history[t] = used_mouse_menu;
 	    if ((FIXNUMP (key) && XFIXNUM (key) == -2) /* wrong_kboard_jmpbuf */
 		/* When switching to a new tty (with a new keyboard),
@@ -12532,7 +12550,7 @@ read_key_sequence_vs (Lisp_Object prompt, Lisp_Object continue_echo,
   Lisp_Object keybuf[READ_KEY_ELTS];
   int i = read_key_sequence (keybuf, prompt, ! NILP (dont_downcase_last),
 			     ! NILP (can_return_switch_frame), false, false,
-			     disable_text_conversion);
+			     disable_text_conversion, false);
 
 #if 0  /* The following is fine for code reading a key sequence and
 	  then proceeding with a lengthy computation, but it's not good

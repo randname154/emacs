@@ -266,15 +266,15 @@ Lisp switch or file exporter.
 The main thread shows key sequence handling, pre/post-command hooks,
 command dispatch, redisplay, GC, input/process waits and Lisp calls that
 have an Emacs backtrace frame. The separate 60 Hz heartbeat is a reference
-grid, not a render loop. In Tracy, **Frames** is the primary responsiveness
-chart: an ideal 60 Hz tick is deferred while instrumented main-thread work
-is still active, so missed deadlines extend the primary frame. The
-**Emacs 60 Hz reference** track continues to mark the timer ticks. This
-is not actual presentation FPS: a short command can straddle a deadline,
-and scheduled timer jitter can affect the charts. Use the corresponding
-main-thread zone for exact elapsed time. Busy segments over 16.67 ms
-are also flagged at completion, even if the heartbeat did not sample
-them. Intentional select waits are not counted as busy work.
+grid, not a render loop. Tracy has one **Frames** track. The independent
+heartbeat marks a nominal 60 Hz cadence while the editor is ready. If
+work spans a deadline, the interval stays open until the main thread can
+process input again, including pending post-command work and redisplay
+that Emacs performs before taking input. It does not wait for the input
+queue to empty. Nested keyboard macro commands are not separate frames.
+The main thread publishes readiness without a lock; the heartbeat alone
+writes frame marks. A long frame includes watchdog wake latency. Use
+the underlying zones for exact command and redisplay durations.
 `Load Lisp file` zones carry the actual selected path as zone text,
 including file loads triggered by `require`. A previously provided
 feature performs no file load and adds no file zone.
@@ -296,7 +296,8 @@ Tracy recorder still has its own queue and overhead. Anonymous functions
 and symbols beyond the fixed pool use generic labels; native-inlined
 calls without backtrace frames are not covered.
 
-You can add custom ranges in your init file. Use the token returned by
+You can add custom ranges in your init file. These are Tracy Sections, not extra frame tracks.
+Use the token returned by
 `tracy-zone-begin` with `tracy-zone-end`; nil or stale tokens are harmless:
 
 ```elisp

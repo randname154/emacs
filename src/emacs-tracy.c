@@ -19,10 +19,13 @@ enum {
   manual_limit = 128, manual_bytes = 96
 };
 static DWORD main_thread_id;
-static HANDLE stop_event, heartbeat;
+static HANDLE stop_event, ready_event, heartbeat;
 static uint64_t frequency;
 /* Published by the main OS thread and consumed by the heartbeat. */
 static volatile LONG64 active_since;
+/* Only the Emacs main thread publishes command state / readiness.  The
+   heartbeat owns all FrameMark calls and the deadline.  */
+static volatile LONG command_work, ready_serial, frame_pending;
 
 bool emacs_tracy_enabled;
 extern uint64_t emacs_tracy_connection (void);
@@ -40,8 +43,7 @@ static TracyCZoneCtx zones[zone_depth_limit];
 
 static struct manual_range
 {
-  char key[manual_bytes];
-  char track[manual_bytes + 32];
+  uint32_t section;
   uint64_t connection;
   EMACS_INT token;
   ptrdiff_t binding_depth;
@@ -56,10 +58,31 @@ ticks (void)
   return ts.QuadPart;
 }
 
+static void
+publish_ready (void)
+{
+  InterlockedIncrement (&ready_serial);
+  if (ready_event && InterlockedCompareExchange (&frame_pending, 0, 0))
+    SetEvent (ready_event);
+}
+
+void
+emacs_tracy_command_work (bool busy)
+{
+  if (GetCurrentThreadId () != main_thread_id)
+    return;
+  InterlockedExchange (&command_work, busy);
+  if (!busy)
+    publish_ready ();
+}
+
 static uint64_t
 set_active (uint64_t timestamp)
 {
-  return (uint64_t) InterlockedExchange64 (&active_since, timestamp);
+  uint64_t was = (uint64_t) InterlockedExchange64 (&active_since, timestamp);
+  if (was && !timestamp && !InterlockedCompareExchange (&command_work, 0, 0))
+    publish_ready ();
+  return was;
 }
 
 void
@@ -110,19 +133,10 @@ emacs_tracy_scope_end (void *arg)
     return;
   uint64_t current
     = (uint64_t) InterlockedCompareExchange64 (&active_since, 0, 0);
-  uint64_t now = !s->previous || !current ? ticks () : 0;
-  set_active (s->previous && !current ? now : s->previous);
-  /* A completed busy segment can outrun the budget between two samples.
-     Do not rely on the heartbeat alone to report it. */
-  if (s->zone.active && !s->previous && current && now >= current
-      && now - current >= frame_budget_ticks ())
-    {
-      TracyCZoneColor (s->zone, 0xe6634b);
-      TracyCZoneValue (s->zone, (now - current) * 1000000 / frequency);
-      TracyCMessageLC ("Emacs main thread exceeded 16.67 ms (completed)",
-                       0xe6634b);
-    }
   TracyCZoneEnd (s->zone);
+  /* Preserve the newer start when a nested intentional wait split the
+     segment. Restoring the old timestamp would count that wait as work. */
+  set_active (s->previous ? (current ? current : ticks ()) : 0);
 }
 
 static const struct ___tracy_source_location_data *
@@ -176,8 +190,8 @@ emacs_tracy_lisp_leave (uint32_t token)
   TracyCZoneEnd (zones[--zone_depth]);
 }
 
-/* Manual intervals must not share Tracy's nested CPU zone stack with auto
-   Lisp call zones: a begin and end may be in two different Lisp calls. */
+/* Sections have independent IDs: unlike CPU zones, they can overlap
+   across Lisp calls without nesting constraints or another frame set. */
 static void
 end_range (struct manual_range *range, uint64_t connection)
 {
@@ -185,7 +199,7 @@ end_range (struct manual_range *range, uint64_t connection)
     return;
   range->token = 0;
   if (connection && range->connection == connection)
-    TracyCFrameMarkEnd (range->track);
+    TracyCSectionLeave (range->section);
 }
 
 static uint64_t
@@ -225,36 +239,28 @@ when not on the main thread, or when the bounded range table is full.  */)
   size_t len = min (SBYTES (name), sizeof key - 1);
   memcpy (key, SDATA (name), len);
 
-  unsigned same_name = 0;
   struct manual_range *range = NULL;
   for (unsigned i = 0; i < manual_used; ++i)
-    if (!strcmp (manual[i].key, key))
+    if (!manual[i].token || manual[i].connection != connection)
       {
-        ++same_name;
-        if (manual[i].connection != connection)
-          manual[i].token = 0;
-        if (!manual[i].token && !range)
-          range = &manual[i];
+        range = &manual[i];
+        break;
       }
-
   if (!range)
     {
       if (manual_used == manual_limit)
         return Qnil;
       range = &manual[manual_used++];
-      memcpy (range->key, key, sizeof key);
-      if (same_name)
-        snprintf (range->track, sizeof range->track,
-                  "Lisp range %u: %s", same_name + 1, key);
-      else
-        snprintf (range->track, sizeof range->track, "Lisp range: %s", key);
     }
   if (next_token == MOST_POSITIVE_FIXNUM)
     return Qnil;
+  uint32_t section = TracyCSectionEnter ("Lisp range: %s", key);
+  if (!section)
+    return Qnil;
+  range->section = section;
   range->token = ++next_token;
   range->connection = connection;
   range->binding_depth = unwrap_specpdl_ref (SPECPDL_INDEX ());
-  TracyCFrameMarkStart (range->track);
   return make_fixnum (range->token);
 }
 
@@ -293,64 +299,89 @@ mark_frames (void *unused)
   TracyCSetThreadName ("Emacs 60 Hz heartbeat");
   HANDLE timer = CreateWaitableTimerExW (NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                         TIMER_MODIFY_STATE | SYNCHRONIZE);
-  HANDLE events[] = { stop_event, timer };
-  uint64_t base = ticks (), frame = 1, last_slow = 0, connection = 0;
+  HANDLE events[] = { stop_event, ready_event, timer };
+  const uint64_t period = frame_budget_ticks ();
+  uint64_t deadline = ticks (), last_slow = 0, connection = 0;
+  bool pending = false;
+  LONG last_ready = 0;
   for (;;)
     {
-      uint64_t deadline = base + frame * frequency / frames_per_second;
+      uint64_t epoch = emacs_tracy_connection ();
       uint64_t now = ticks ();
-      uint64_t remaining = deadline > now ? deadline - now : 0;
-      LARGE_INTEGER due;
-      due.QuadPart = -(LONGLONG) ((10000000 * remaining + frequency - 1)
-                                  / frequency);
-      if (timer && remaining && SetWaitableTimer (timer, &due, 0, NULL, NULL, FALSE))
-        {
-          if (WaitForMultipleObjects (2, events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
-            break;
-        }
-      else
-        {
-          DWORD wait_ms = (1000 * remaining + frequency - 1) / frequency;
-          if (WaitForSingleObject (stop_event, wait_ms) != WAIT_TIMEOUT)
-            break;
-        }
-      now = ticks ();
-      if (now < deadline)
-        continue;
-      frame = max (frame + 1, (now - base) * frames_per_second / frequency + 1);
+      LONG ready = InterlockedCompareExchange (&ready_serial, 0, 0);
       uint64_t since
         = (uint64_t) InterlockedCompareExchange64 (&active_since, 0, 0);
-      uint64_t busy = since && since <= now ? now - since : 0;
-      uint64_t epoch = emacs_tracy_connection ();
-      if (!epoch)
-        {
-          connection = last_slow = 0;
-          continue;
-        }
-      /* Keep a fixed-cadence reference, but don't paint the main Frames
-         track as perfectly smooth during a missed responsiveness deadline.
-         The primary interval spans each tick we defer while Emacs is busy. */
-      TracyCFrameMarkNamed ("Emacs 60 Hz reference");
-      if (epoch != connection || !since)
-        TracyCFrameMark;
+      bool busy = since || InterlockedCompareExchange (&command_work, 0, 0);
       if (epoch != connection)
         {
           connection = epoch;
+          pending = false;
+          InterlockedExchange (&frame_pending, 0);
           last_slow = 0;
+          deadline = now;
+          if (epoch)
+            {
+              TracyCFrameMark;
+              deadline = now + period;
 #ifdef EMACS_TRACY_SAMPLING
-          if (emacs_tracy_sampling_active ())
-            TracyCMessageL ("Emacs CPU stack sampling: Windows ETW active");
-          else
-            TracyCMessageL ("Emacs CPU stack sampling: Windows ETW unavailable");
+              if (emacs_tracy_sampling_active ())
+                TracyCMessageL ("Emacs CPU stack sampling: Windows ETW active");
+              else
+                TracyCMessageL ("Emacs CPU stack sampling: Windows ETW unavailable");
 #endif
+            }
         }
-      TracyCPlot ("Emacs main busy duration (ms)", busy * 1000.0 / frequency);
-      if (busy >= frame_budget_ticks ()
-          && since != last_slow)
+      if (epoch && (pending || now >= deadline))
         {
-          TracyCMessageL ("Emacs main thread exceeded 16.67 ms outside select");
-          last_slow = since;
+          if (!busy || (pending && ready != last_ready))
+            {
+              TracyCFrameMark;
+              deadline = now + period;
+              if (pending)
+                TracyCMessageL ("Emacs frame recovered after missed deadline");
+              pending = false;
+              InterlockedExchange (&frame_pending, 0);
+            }
+          else if (!pending)
+            {
+              last_ready = ready;
+              pending = true;
+              InterlockedExchange (&frame_pending, 1);
+              /* A checkpoint between our snapshot and the request did
+                 not see the flag, so it may not have signaled. */
+              if (InterlockedCompareExchange (&ready_serial, 0, 0) != ready)
+                continue;
+            }
         }
+      uint64_t duration = since && since <= now ? now - since : 0;
+      if (epoch)
+        {
+          TracyCPlot ("Emacs main busy duration (ms)", duration * 1000.0 / frequency);
+          if (duration >= period && since != last_slow)
+            {
+              TracyCMessageL ("Emacs main thread exceeded 16.67 ms outside select");
+              last_slow = since;
+            }
+        }
+
+      uint64_t target = !epoch || pending ? now + period : deadline;
+      uint64_t current = ticks ();
+      if (current >= target)
+        continue;
+      uint64_t remaining = target - current;
+      LARGE_INTEGER due;
+      due.QuadPart = -(LONGLONG) ((10000000 * remaining + frequency - 1)
+                                  / frequency);
+      DWORD result;
+      if (timer && SetWaitableTimer (timer, &due, 0, NULL, NULL, FALSE))
+        result = WaitForMultipleObjects (3, events, FALSE, INFINITE);
+      else
+        {
+          DWORD wait_ms = (1000 * remaining + frequency - 1) / frequency;
+          result = WaitForMultipleObjects (2, events, FALSE, wait_ms);
+        }
+      if (result == WAIT_OBJECT_0 || result == WAIT_FAILED)
+        break;
     }
   if (timer)
     CloseHandle (timer);
@@ -368,6 +399,8 @@ finish_profiling (void)
     }
   if (stop_event)
     CloseHandle (stop_event);
+  if (ready_event)
+    CloseHandle (ready_event);
   uint64_t connection = manual_connection ();
   for (unsigned i = 0; i < manual_used; ++i)
     end_range (&manual[i], connection);
@@ -391,7 +424,8 @@ emacs_tracy_init (void)
   emacs_tracy_enabled = true;
   TracyCSetThreadName ("Emacs main");
   stop_event = CreateEventW (NULL, TRUE, FALSE, NULL);
-  if (stop_event)
+  ready_event = CreateEventW (NULL, FALSE, FALSE, NULL);
+  if (stop_event && ready_event)
     heartbeat = CreateThread (NULL, 0, mark_frames, NULL, 0, NULL);
   if (!heartbeat)
     fputs ("Emacs Tracy: could not start the heartbeat thread\n", stderr);

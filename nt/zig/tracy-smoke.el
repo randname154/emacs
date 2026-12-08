@@ -27,8 +27,9 @@
          (feature (expand-file-name "tracy-ci-require-feature.el" dir)))
     (unwind-protect
         (progn
-          (with-temp-file source (insert "nil\n"))
-          (with-temp-file feature (insert "(provide 'tracy-ci-require-feature)\n"))
+          (with-temp-file source (insert ";;; -*- lexical-binding: t -*-\nnil\n"))
+          (with-temp-file feature
+            (insert ";;; -*- lexical-binding: t -*-\n(provide 'tracy-ci-require-feature)\n"))
           (unless (byte-compile-file feature)
             (error "could not create .elc fixture"))
           (load source nil t t)
@@ -40,42 +41,43 @@
 (byte-compile 'tracy-test-return)
 (byte-compile 'tracy-test-root)
 
-(if (not (equal (getenv "EMACS_TRACY") "1"))
-    (progn
-      (unless (and (fboundp 'tracy-zone-begin) (fboundp 'tracy-zone-end)
-                   (not (tracy-zone-begin "disabled"))
-                   (not (tracy-zone-end nil)))
-        (error "Tracy must be inert without the opt-in")))
-  ;; The batch process is started before the official Tracy capture client.
-  (let ((deadline (+ (float-time) 20))
-        token)
-    (while (and (not (setq token (tracy-zone-begin "connection-ready")))
-                (< (float-time) deadline))
-      (sleep-for 0.03))
-    (unless (and token (tracy-zone-end token))
-      (error "tracy-zone-begin never observed a live connection")))
-  ;; Give both continuous frame sets idle frames before the deliberate stall.
-  (sleep-for 0.08)
-  (tracy-test-load-paths)
-  (let ((outer (tracy-zone-begin "ci-manual"))
-        (inner (tracy-zone-begin "ci-manual")))
-    (unless (and outer inner (not (eq outer inner))
-                 (not (tracy-zone-end -1)))
-      (error "nested manual ranges or bad token handling"))
-    (unwind-protect
-        (tracy-test-root)
-      (unless (and (tracy-zone-end inner) (tracy-zone-end outer)
-                   (not (tracy-zone-end inner)))
-        (error "manual range close failed"))))
-  (let ((abandoned
-         (catch 'manual-escape
-           (let ((token (tracy-zone-begin 'ci-abandoned)))
-             (unless token (error "failed to start unwind test"))
-             (throw 'manual-escape token)))))
-    (when (tracy-zone-end abandoned)
-      (error "unwinding failed to close the abandoned range")))
-  (unless (tracy-zone-begin 'ci-close-at-exit)
-    (error "could not open exit cleanup range"))
-  (sleep-for 0.20))
-(princ "Tracy live/inert smoke passed\n")
+(defun tracy-test-run ()
+  (if (not (equal (getenv "EMACS_TRACY") "1"))
+      (progn
+        (unless (and (fboundp 'tracy-zone-begin) (fboundp 'tracy-zone-end)
+                     (not (tracy-zone-begin "disabled"))
+                     (not (tracy-zone-end nil)))
+          (error "Tracy must be inert without the opt-in")))
+    ;; The batch process is started before the official Tracy capture client.
+    (let ((deadline (+ (float-time) 20))
+          token)
+      (while (and (not (setq token (tracy-zone-begin "connection-ready")))
+                  (< (float-time) deadline))
+        (sleep-for 0.03))
+      (unless (and token (tracy-zone-end token))
+        (error "tracy-zone-begin never observed a live connection")))
+    ;; Give the primary frame set idle frames before the deliberate stall.
+    (sleep-for 0.08)
+    (tracy-test-load-paths)
+    (let ((outer (tracy-zone-begin "ci-manual"))
+          (inner (tracy-zone-begin "ci-manual")))
+      (unless (and outer inner (not (eq outer inner))
+                   (not (tracy-zone-end -1)))
+        (error "nested manual ranges or bad token handling"))
+      (unwind-protect
+          (tracy-test-root)
+        (unless (and (tracy-zone-end inner) (tracy-zone-end outer)
+                     (not (tracy-zone-end inner)))
+          (error "manual range close failed"))))
+    (let ((abandoned
+           (catch 'manual-escape
+             (let ((token (tracy-zone-begin 'ci-abandoned)))
+               (unless token (error "failed to start unwind test"))
+               (throw 'manual-escape token)))))
+      (when (tracy-zone-end abandoned)
+        (error "unwinding failed to close the abandoned range")))
+    (unless (tracy-zone-begin 'ci-close-at-exit)
+      (error "could not open exit cleanup range"))
+    (sleep-for 0.20))
+  (princ "Tracy live/inert smoke passed\n"))
 ;;; tracy-smoke.el ends here

@@ -7,13 +7,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $testFile = Join-Path $PSScriptRoot 'tracy-smoke.el'
 Remove-Item Env:EMACS_TRACY -ErrorAction SilentlyContinue
-& $Editor -Q --batch -l $testFile
+& $Editor -Q --batch -l $testFile -f tracy-test-run
 if ($LASTEXITCODE -ne 0) { throw 'Tracy enabled without opt-in, or editor failed' }
 
 $env:EMACS_TRACY = '1'
 $start = [Diagnostics.ProcessStartInfo]::new($Editor)
 $start.UseShellExecute = $false
-foreach ($argument in @('-Q', '--batch', '-l', $testFile)) {
+foreach ($argument in @('-Q', '--batch', '-l', $testFile, '-f', 'tracy-test-run')) {
     $start.ArgumentList.Add($argument)
 }
 $editorProcess = [Diagnostics.Process]::Start($start)
@@ -43,8 +43,8 @@ $messages = (& $csvexport -m $Output) -join "`n"
 if ($LASTEXITCODE -ne 0 -or !$messages.Contains('Emacs main thread exceeded 16.67 ms outside select')) {
     throw 'Heartbeats did not report an over-budget main-thread command'
 }
-if (!$messages.Contains('Emacs main thread exceeded 16.67 ms (completed)')) {
-    throw 'Missing exact main-thread over-budget completion marker'
+if (!$messages.Contains('Emacs frame recovered after missed deadline')) {
+    throw 'The heartbeat did not close a missed frame on recovery'
 }
 $sampleStatus = @($messages -split "`n" | Where-Object {
     $_.Contains('Emacs CPU stack sampling: Windows ETW ')
@@ -63,11 +63,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Failed to export Tracy frame statistics' }
 $sets = @($frames | ConvertFrom-Csv)
 # Tracy 0.15's CSV exporter may show the unnamed base set as ???.
 $main = @($sets | Where-Object { $_.frame_set -in @('???', 'Frames', '') })
-$reference = @($sets | Where-Object { $_.frame_set -eq 'Emacs 60 Hz reference' })
-if ($main.Count -ne 1 -or $reference.Count -ne 1 -or
-    [long]$main[0].max_ns -lt 100000000 -or
-    [long]$main[0].max_ns -le [long]$reference[0].max_ns) {
-    throw "The primary frame chart did not expose the deliberate main-thread stall: $($frames -join '; ')"
+if ($sets.Count -ne 1 -or $main.Count -ne 1 -or [long]$main[0].max_ns -lt 100000000) {
+    throw "Expected a single primary frame set with a long frame: $($frames -join '; ')"
 }
-Write-Host "Primary frame max $($main[0].max_ns) ns; 60 Hz reference max $($reference[0].max_ns) ns"
-Write-Host 'Verified live Tracy: Lisp calls, resolved file paths, marker exclusion and missed primary frame deadlines'
+$sections = (& $csvexport -F -S $Output) -join "`n"
+if ($LASTEXITCODE -ne 0 -or !$sections.Contains('Lisp range: ci-manual')) {
+    throw 'Manual ranges did not appear as Tracy Sections'
+}
+Write-Host "Primary frame max $($main[0].max_ns) ns"
+Write-Host 'Verified live Tracy: resolved file paths, manual sections and a single primary frame track'
