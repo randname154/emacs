@@ -260,8 +260,12 @@ Tracy 0.15.0 is built statically by Zig
 from a SHA-256-pinned source archive; `-Dtracy-archive=<absolute file>`
 uses an exact offline mirror. Normal builds do not include Tracy. When
 compiled in, `EMACS_TRACY=1` starts a localhost-only on-demand Tracy
-client. Connect the Tracy 0.15.0 viewer to localhost. There is no separate
-Lisp switch or file exporter.
+client. Open the Tracy 0.15.0 viewer beforehand and connect to localhost
+as soon as Emacs starts. With profiling explicitly enabled, Emacs waits
+up to five seconds for the handshake before running startup Lisp so the
+live trace can include `early-init.el`. If no viewer connects, startup
+continues; connecting later cannot recover events that already happened.
+There is no separate Lisp switch or file exporter.
 
 The main thread shows key sequence handling, pre/post-command hooks,
 command dispatch, redisplay, GC, input/process waits and Lisp calls that
@@ -277,7 +281,11 @@ writes frame marks. A long frame includes watchdog wake latency. Use
 the underlying zones for exact command and redisplay durations.
 `Load Lisp file` zones carry the actual selected path as zone text,
 including file loads triggered by `require`. A previously provided
-feature performs no file load and adds no file zone.
+feature performs no file load and adds no file zone. `Load request` and
+`Require feature` show the original filename or feature argument, even
+for file misses and already-provided features; `Require feature` also
+shows an explicit filename. Internal C phase zones separate lookup,
+evaluation, and other load work.
 
 With Tracy enabled, Windows CPU stack sampling can supplement
 instrumented zones. It samples native CPU stacks, not interpreted Lisp
@@ -292,9 +300,10 @@ command, then copy `zig-out/symbols/temacs-unstamped.pdb` beside
 
 Lisp symbols cache an index in a fixed process-lifetime source-location pool; no per-call heap
 allocation or hash lookup is needed by the Emacs instrumentation. The
-Tracy recorder still has its own queue and overhead. Anonymous functions
-and symbols beyond the fixed pool use generic labels; native-inlined
-calls without backtrace frames are not covered.
+Tracy recorder still has its own queue and overhead. Unnamed callables
+are omitted rather than sharing a generic label; any named calls inside
+them remain visible. Symbols beyond the fixed pool use a generic label;
+native-inlined calls without backtrace frames are not covered.
 
 You can add custom ranges in your init file. These are Tracy Sections, not extra frame tracks.
 Use the token returned by

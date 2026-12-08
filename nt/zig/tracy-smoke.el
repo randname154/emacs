@@ -34,8 +34,11 @@
             (error "could not create .elc fixture"))
           (load source nil t t)
           (require 'tracy-ci-require-feature)
-          ;; Requiring a provided feature must not create a second file zone.
-          (require 'tracy-ci-require-feature))
+          ;; These requests are visible without creating another file zone.
+          (require 'tracy-ci-require-feature)
+          (require 'tracy-ci-require-feature "tracy-ci-unused-argument")
+          (when (load "tracy-ci-missing-file" t t)
+            (error "missing fixture unexpectedly loaded")))
       (delete-directory dir t))))
 
 (byte-compile 'tracy-test-return)
@@ -58,6 +61,8 @@
         (error "tracy-zone-begin never observed a live connection")))
     ;; Give the primary frame set idle frames before the deliberate stall.
     (sleep-for 0.08)
+    (unless (eq (funcall (lambda () (tracy-test-return))) 'ok)
+      (error "anonymous wrapper changed behavior"))
     (tracy-test-load-paths)
     (let ((outer (tracy-zone-begin "ci-manual"))
           (inner (tracy-zone-begin "ci-manual")))

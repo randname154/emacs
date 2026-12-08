@@ -28,6 +28,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <math.h>
 
 #include "lisp.h"
+#include "emacs-tracy.h"
 #include "bignum.h"
 #include "character.h"
 #include "coding.h"
@@ -3767,6 +3768,25 @@ require_unwind (Lisp_Object old_value)
   require_nesting_list = old_value;
 }
 
+#ifdef EMACS_TRACY
+/* Keep the combined annotation bounded even for a synthetic call whose
+   arguments are longer than Windows can accept as a filename.  */
+static Lisp_Object
+require_tracy_arguments (Lisp_Object feature, Lisp_Object filename)
+{
+  Lisp_Object name = SYMBOL_NAME (feature);
+  if (!STRINGP (filename))
+    return name;
+  ptrdiff_t name_chars = min (SCHARS (name), 4096);
+  ptrdiff_t file_chars = min (SCHARS (filename), 32768);
+  if (name_chars < SCHARS (name))
+    name = Fsubstring (name, make_fixnum (0), make_fixnum (name_chars));
+  if (file_chars < SCHARS (filename))
+    filename = Fsubstring (filename, make_fixnum (0), make_fixnum (file_chars));
+  return concat3 (name, build_string (" file: "), filename);
+}
+#endif
+
 DEFUN ("require", Frequire, Srequire, 1, 3, 0,
        doc: /* If FEATURE is not already loaded, load it from FILENAME.
 If FEATURE is not a member of the list `features', then the feature was
@@ -3794,6 +3814,10 @@ FILENAME are suppressed.  */)
 
   CHECK_SYMBOL (feature);
 
+  EMACS_TRACY_BEGIN (require_feature, "Require feature", true);
+  EMACS_TRACY_TEXT (require_feature,
+                   require_tracy_arguments (feature, filename));
+
   /* Record the presence of `require' in this file
      even if the feature specified is already loaded.
      But not more than once in any file,
@@ -3812,7 +3836,9 @@ FILENAME are suppressed.  */)
       if (NILP (Fmember (tem, Vcurrent_load_list)))
 	LOADHIST_ATTACH (tem);
     }
+  EMACS_TRACY_BEGIN (require_check, "Require: check feature", true);
   tem = Fmemq (feature, Vfeatures);
+  EMACS_TRACY_END (require_check);
 
   if (NILP (tem))
     {
@@ -3849,13 +3875,19 @@ FILENAME are suppressed.  */)
       require_nesting_list = Fcons (feature, require_nesting_list);
 
       /* Load the file.  */
+      EMACS_TRACY_BEGIN (require_load, "Require: load feature", true);
       tem = load_with_autoload_queue
 	(NILP (filename) ? Fsymbol_name (feature) : filename,
 	 noerror, Qt, Qnil, (NILP (filename) ? Qt : Qnil));
+      EMACS_TRACY_END (require_load);
 
       /* If load failed entirely, return nil.  */
       if (NILP (tem))
-	return unbind_to (count, Qnil);
+        {
+          unbind_to (count, Qnil);
+          EMACS_TRACY_END (require_feature);
+          return Qnil;
+        }
 
       tem = Fmemq (feature, Vfeatures);
       if (NILP (tem))
@@ -3874,6 +3906,7 @@ FILENAME are suppressed.  */)
       feature = unbind_to (count, feature);
     }
 
+  EMACS_TRACY_END (require_feature);
   return feature;
 }
 

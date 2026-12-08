@@ -142,13 +142,10 @@ emacs_tracy_scope_end (void *arg)
 static const struct ___tracy_source_location_data *
 lisp_location (Lisp_Object function)
 {
-  static const struct ___tracy_source_location_data anonymous
-    = { "Lisp: anonymous", "Emacs Lisp", "Lisp", 0, 0 };
   static const struct ___tracy_source_location_data overflow
     = { "Lisp: source table full", "Emacs Lisp", "Lisp", 0, 0 };
 
-  if (!SYMBOLP (function))
-    return &anonymous;
+  eassert (SYMBOLP (function));
   struct Lisp_Symbol *symbol = XSYMBOL (function);
   uint32_t slot = symbol->u.s.tracy_location;
   if (slot)
@@ -172,8 +169,10 @@ lisp_location (Lisp_Object function)
 uint32_t
 emacs_tracy_lisp_enter (Lisp_Object function)
 {
-  if (GetCurrentThreadId () != main_thread_id || !TracyCIsConnected
-      || zone_depth == zone_depth_limit
+  /* Opaque callable objects do not carry a reliable Lisp name.  Keep
+     their named descendants without an unidentifiable wrapper zone.  */
+  if (!SYMBOLP (function) || GetCurrentThreadId () != main_thread_id
+      || !TracyCIsConnected || zone_depth == zone_depth_limit
       || EQ (function, Qtracy_zone_begin) || EQ (function, Qtracy_zone_end))
     return 0;
   TracyCZoneCtx zone = ___tracy_emit_zone_begin (lisp_location (function), true);
@@ -430,4 +429,11 @@ emacs_tracy_init (void)
   if (!heartbeat)
     fputs ("Emacs Tracy: could not start the heartbeat thread\n", stderr);
   atexit (finish_profiling);
+
+  /* On-demand clients discard events before the handshake.  Allow the
+     local viewer to attach before the first startup Lisp (including
+     early-init.el), without blocking indefinitely if it never connects.  */
+  uint64_t started = ticks ();
+  while (!emacs_tracy_connection () && ticks () - started < 5 * frequency)
+    Sleep (10);
 }

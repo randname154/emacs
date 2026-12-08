@@ -1121,6 +1121,10 @@ Return t if the file exists and loads successfully.  */)
   void *asset;
 #endif
   specpdl_ref fd_index UNINIT;
+  EMACS_TRACY_BEGIN (load_request, "Load request", true);
+  EMACS_TRACY_TEXT (load_request, file);
+  /* This depth excludes the outer request zone, which stays active
+     through after-load evaluation.  */
   specpdl_ref count = SPECPDL_INDEX ();
   Lisp_Object found, efound, hist_file_name;
   /* True means we printed the ".el is newer" message.  */
@@ -1133,11 +1137,19 @@ Return t if the file exists and loads successfully.  */)
 
   CHECK_STRING (file);
 
+  EMACS_TRACY_BEGIN (resolve_load, "Load: resolve file", true);
   /* If file name is magic, call the handler.  */
   handler = Ffind_file_name_handler (file, Qload);
   if (!NILP (handler))
-    return
-      calln (handler, Qload, file, noerror, nomessage, nosuffix, must_suffix);
+    {
+      EMACS_TRACY_END (resolve_load);
+      EMACS_TRACY_BEGIN (load_handler, "Load: file handler", true);
+      Lisp_Object val
+        = calln (handler, Qload, file, noerror, nomessage, nosuffix, must_suffix);
+      EMACS_TRACY_END (load_handler);
+      EMACS_TRACY_END (load_request);
+      return val;
+    }
 
   /* The presence of this call is the result of a historical accident:
      it used to be in every file-operation and when it got removed
@@ -1149,7 +1161,11 @@ Return t if the file exists and loads successfully.  */)
       file = internal_condition_case_1 (Fsubstitute_in_file_name, file,
 					Qt, load_error_handler);
       if (NILP (file))
-	return Qnil;
+        {
+          EMACS_TRACY_END (resolve_load);
+          EMACS_TRACY_END (load_request);
+          return Qnil;
+        }
     }
   else
     file = Fsubstitute_in_file_name (file);
@@ -1227,8 +1243,11 @@ Return t if the file exists and loads successfully.  */)
     {
       if (NILP (noerror))
 	report_file_error ("Cannot open load file", file);
+      EMACS_TRACY_END (resolve_load);
+      EMACS_TRACY_END (load_request);
       return Qnil;
     }
+  EMACS_TRACY_END (resolve_load);
 
   /* Tell startup.el whether or not we found the user's init file.  */
   if (EQ (Qt, Vuser_init_file))
@@ -1251,7 +1270,9 @@ Return t if the file exists and loads successfully.  */)
 	  EMACS_TRACY_BEGIN (handled_load, "Load Lisp file via handler", true);
 	  EMACS_TRACY_TEXT (handled_load, found);
 	  Lisp_Object val = calln (handler, Qload, found, noerror, nomessage, Qt);
-	  return unbind_to (count, val);
+	  val = unbind_to (count, val);
+	  EMACS_TRACY_END (load_request);
+	  return val;
 	}
 #ifdef DOS_NT
       /* Tramp has to deal with semi-broken packages that prepend
@@ -1425,10 +1446,14 @@ Return t if the file exists and loads successfully.  */)
 	      lread_close (fd);
 	      clear_unwind_protect (fd_index);
 	    }
+	  EMACS_TRACY_BEGIN (load_source, "Load: source callback", true);
 	  val = calln (Vload_source_file_function, found, hist_file_name,
 		       NILP (noerror) ? Qnil : Qt,
 		       (NILP (nomessage) || force_load_messages) ? Qnil : Qt);
-	  return unbind_to (count, val);
+	  EMACS_TRACY_END (load_source);
+	  val = unbind_to (count, val);
+	  EMACS_TRACY_END (load_request);
+	  return val;
 	}
     }
 
@@ -1512,7 +1537,9 @@ Return t if the file exists and loads successfully.  */)
     {
 #ifdef HAVE_MODULES
       loadhist_initialize (found);
+      EMACS_TRACY_BEGIN (load_module, "Load: module", true);
       Fmodule_load (found);
+      EMACS_TRACY_END (load_module);
       build_load_history (found, true);
 #else
       /* This cannot happen.  */
@@ -1523,7 +1550,9 @@ Return t if the file exists and loads successfully.  */)
     {
 #ifdef HAVE_NATIVE_COMP
       loadhist_initialize (hist_file_name);
+      EMACS_TRACY_BEGIN (load_native, "Load: native Lisp", true);
       Fnative_elisp_load (found, Qnil);
+      EMACS_TRACY_END (load_native);
       build_load_history (hist_file_name, true);
 #else
       /* This cannot happen.  */
@@ -1536,23 +1565,27 @@ Return t if the file exists and loads successfully.  */)
       Fset (Qlexical_binding,
 	    get_lexical_binding (Qget_file_char, compiled ? Qnil : file));
 
-      if (! version || version >= 22)
-        readevalloop (Qget_file_char, &input, hist_file_name,
-                      0, Qnil, Qnil, Qnil);
-      else
+      Lisp_Object reader = Qget_file_char;
+      if (version && version < 22)
         {
           /* We can't handle a file which was compiled with
              byte-compile-dynamic by older version of Emacs.  */
           specbind (Qload_force_doc_strings, Qt);
-          readevalloop (Qget_emacs_mule_file_char, &input, hist_file_name,
-                        0, Qnil, Qnil, Qnil);
+          reader = Qget_emacs_mule_file_char;
         }
+      EMACS_TRACY_BEGIN (load_eval, "Load: read/eval", true);
+      readevalloop (reader, &input, hist_file_name, 0, Qnil, Qnil, Qnil);
+      EMACS_TRACY_END (load_eval);
     }
   unbind_to (count, Qnil);
 
   /* Run any eval-after-load forms for this file.  */
   if (!NILP (Ffboundp (Qdo_after_load_evaluation)))
-    calln (Qdo_after_load_evaluation, hist_file_name);
+    {
+      EMACS_TRACY_BEGIN (after_load, "Load: after-load", true);
+      calln (Qdo_after_load_evaluation, hist_file_name);
+      EMACS_TRACY_END (after_load);
+    }
 
   for (int i = 0; i < countof (saved_strings); i++)
     {
@@ -1579,6 +1612,7 @@ Return t if the file exists and loads successfully.  */)
 	message_with_string ("Loading %s...done", file, 1);
     }
 
+  EMACS_TRACY_END (load_request);
   return Qt;
 }
 
