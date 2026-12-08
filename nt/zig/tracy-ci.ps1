@@ -61,8 +61,8 @@ foreach ($file in @('tracy-ci-load-source.el', 'tracy-ci-require-feature.elc')) 
 $frames = @(& $csvexport -F $Output)
 if ($LASTEXITCODE -ne 0) { throw 'Failed to export Tracy frame statistics' }
 $sets = @($frames | ConvertFrom-Csv)
-# Tracy 0.15's CSV exporter may show the unnamed base set as ???.
-$main = @($sets | Where-Object { $_.frame_set -in @('???', 'Frames', '') })
+# The pinned Tracy 0.15 exporter labels the unnamed continuous base set Frame.
+$main = @($sets | Where-Object { $_.frame_set -ceq 'Frame' -and $_.continuous -eq '1' })
 if ($sets.Count -ne 1 -or $main.Count -ne 1 -or [long]$main[0].max_ns -lt 100000000) {
     throw "Expected a single primary frame set with a long frame: $($frames -join '; ')"
 }
