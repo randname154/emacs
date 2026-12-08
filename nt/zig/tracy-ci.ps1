@@ -20,8 +20,8 @@ $editorProcess = [Diagnostics.Process]::Start($start)
 try {
     $report = (& (Join-Path $Tools 'tracy-capture.exe') -a 127.0.0.1 -o $Output -f -s 25) -join "`n"
     Write-Host $report
-    if ($LASTEXITCODE -ne 0 -or $report.Contains('Instrumentation failure:')
-        -or !(Test-Path -LiteralPath $Output)) {
+    if ($LASTEXITCODE -ne 0 -or $report.Contains('Instrumentation failure:') -or
+        !(Test-Path -LiteralPath $Output)) {
         throw 'The official Tracy client could not record a live capture'
     }
     if (!$editorProcess.WaitForExit(15000) -or $editorProcess.ExitCode -ne 0) {
