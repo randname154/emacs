@@ -2,7 +2,7 @@
 //! Native configure equivalents for the Windows x64 GNU/UCRT profile.
 const std = @import("std");
 const Build = std.Build;
-const Package = @import("managed-ucrt-pins.zig").Id;
+const Package = @import("dependency-lock.zig").Id;
 
 pub const Library = enum {
     gif,

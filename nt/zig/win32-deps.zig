@@ -4,7 +4,7 @@ const std = @import("std");
 const Options = @import("win32-options.zig").Options;
 const Build = std.Build;
 const Path = Build.LazyPath;
-const pins = @import("managed-ucrt-pins.zig");
+const pins = @import("dependency-lock.zig");
 const Selection = std.EnumSet(pins.Id);
 
 pub const ManagedDeps = struct {
@@ -16,17 +16,14 @@ pub const ManagedDeps = struct {
     jit_headers: ?Path = null,
     includes_ucrt: bool = false,
 
-    pub fn add(b: *Build, target: Build.ResolvedTarget, options: Options, live_output: bool) ManagedDeps {
-        const archive_dir = b.option([]const u8, "managed-archive-dir", "Use pre-downloaded files from this directory for the pinned managed UCRT packages");
-        if (archive_dir) |dir| if (!std.fs.path.isAbsolute(dir)) @panic("-Dmanaged-archive-dir must be absolute");
+    pub fn add(b: *Build, target: Build.ResolvedTarget, options: Options, archives: Archives) ManagedDeps {
         if (options.prefix != null) return .{};
-        const unpack = unpackTool(b);
         const inc = b.addWriteFiles();
         const bin = b.addWriteFiles();
         const licenses = b.addWriteFiles();
         var result: ManagedDeps = .{};
         if (options.libraries.contains(.zlib)) {
-            const source = sourceArchive(b, unpack, live_output, "zlib-1.3.1", "https://zlib.net/fossils/zlib-1.3.1.tar.gz", "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23");
+            const source = archives.source(pins.zlib_source, null);
             const lib = dll(b, target, "zlib1");
             lib.root_module.addCSourceFiles(.{
                 .root = source,
@@ -44,7 +41,7 @@ pub const ManagedDeps = struct {
             _ = licenses.addCopyFile(source.path(b, "LICENSE"), "zlib/LICENSE");
         }
         if (options.libraries.contains(.sqlite3)) {
-            const source = sourceArchive(b, unpack, live_output, "sqlite-autoconf-3500400", "https://www.sqlite.org/2025/sqlite-autoconf-3500400.tar.gz", "a3db587a1b92ee5ddac2f66b3edb41b26f9c867275782d46c3a088977d6a5b18");
+            const source = archives.source(pins.sqlite_source, null);
             const lib = dll(b, target, "sqlite3");
             const mod = lib.root_module;
             mod.addCMacro("SQLITE_API", "__declspec(dllexport)");
@@ -55,7 +52,7 @@ pub const ManagedDeps = struct {
             _ = licenses.add("sqlite/LICENSE", "SQLite is dedicated to the public domain. See https://sqlite.org/copyright.html\n");
         }
         if (options.libraries.contains(.tree_sitter)) {
-            const source = sourceArchive(b, unpack, live_output, "tree-sitter-0.25.10", "https://codeload.github.com/tree-sitter/tree-sitter/tar.gz/refs/tags/v0.25.10", "ad5040537537012b16ef6e1210a572b927c7cdc2b99d1ee88d44a7dcdc3ff44c");
+            const source = archives.source(pins.tree_sitter_source, null);
             const lib = dll(b, target, "tree-sitter");
             const mod = lib.root_module;
             mod.addIncludePath(source.path(b, "lib/include"));
@@ -72,7 +69,7 @@ pub const ManagedDeps = struct {
         }
         if (options.system_gmp) requirePackage(&packages, .gmp);
         if (packages.count() != 0) {
-            const sdk = stageUcrt(b, unpack, packages, archive_dir, false, live_output);
+            const sdk = archives.ucrt(packages, false);
             _ = inc.addCopyDirectory(sdk.path(b, "include"), ".", .{
                 .exclude_extensions = if (options.libraries.contains(.zlib)) &.{ "zlib.h", "zconf.h" } else &.{},
             });
@@ -84,7 +81,7 @@ pub const ManagedDeps = struct {
         if (options.native_comp and options.jit_prefix == null) {
             var jit_packages: Selection = .empty;
             requirePackage(&jit_packages, .gcc);
-            const sdk = stageUcrt(b, unpack, jit_packages, archive_dir, true, live_output);
+            const sdk = archives.ucrt(jit_packages, true);
             result.jit_sdk = sdk;
             // Keep the GCC SDK's MinGW headers out of Zig's own CRT build.
             const hdr = b.addWriteFiles();
@@ -142,54 +139,96 @@ fn requirePackage(set: *Selection, id: pins.Id) void {
     for (pins.get(id).requires) |dep| requirePackage(set, dep);
 }
 
-fn unpackTool(b: *Build) *Build.Step.Compile {
-    return b.addExecutable(.{
-        .name = "managed-ucrt-unpack",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("nt/zig/managed-ucrt-unpack.zig"),
-            .target = b.graph.host,
-            .optimize = .ReleaseSafe,
-        }),
-    });
-}
+/// The same preparation graph serves fetch-deps, stage-only targets and builds.
+pub const Archives = struct {
+    b: *Build,
+    ready: *Build.Step,
+    unpack: *Build.Step.Compile,
+    mirror: ?[]const u8,
+    ucrt_mirror: ?[]const u8,
 
-/// Source-only archive with the same digest check for an offline mirror.
-pub fn pinnedSource(b: *Build, root: []const u8, url: []const u8, sha256: []const u8, local: ?[]const u8) Path {
-    const tool = unpackTool(b);
-    if (local) |file| {
-        if (!std.fs.path.isAbsolute(file)) @panic("source archive location must be absolute");
-        const run = b.addRunArtifact(tool);
-        const archive = run.addOutputDirectoryArg(root);
-        run.addArgs(&.{ "source", "offline", root, sha256 });
-        run.addFileArg(.{ .cwd_relative = file });
-        return archive.path(b, root);
+    pub fn init(b: *Build) Archives {
+        const mirror = absoluteOption(b, "deps-archive-dir", "Use pinned archives from this directory without network access");
+        const ucrt_mirror = absoluteOption(b, "managed-archive-dir", "Override the archive directory for managed UCRT packages");
+        return .{
+            .b = b,
+            .ready = b.step("fetch-deps", "Fetch, verify and unpack the dependencies for the selected options"),
+            .unpack = b.addExecutable(.{
+                .name = "managed-ucrt-unpack",
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("nt/zig/managed-ucrt-unpack.zig"),
+                    .target = b.graph.host,
+                    .optimize = .ReleaseSafe,
+                }),
+            }),
+            .mirror = mirror,
+            .ucrt_mirror = ucrt_mirror orelse mirror,
+        };
     }
-    return sourceArchive(b, tool, false, root, url, sha256);
-}
 
-fn sourceArchive(b: *Build, unpack: *Build.Step.Compile, live_output: bool, root: []const u8, url: []const u8, sha256: []const u8) Path {
-    const run = b.addRunArtifact(unpack);
-    if (live_output) run.stdio = .inherit;
-    const archive = run.addOutputDirectoryArg(root);
-    run.addArgs(&.{ "source", "https", root, sha256, url });
-    return archive.path(b, root);
-}
-
-fn stageUcrt(b: *Build, unpack: *Build.Step.Compile, packages: Selection, archive_dir: ?[]const u8, jit: bool, live_output: bool) Path {
-    const run = b.addRunArtifact(unpack);
-    if (live_output) run.stdio = .inherit;
-    const sdk = run.addOutputDirectoryArg(if (jit) "managed-ucrt-jit" else "managed-ucrt");
-    run.addArg(if (jit) "jit" else "libraries");
-    run.addArg(if (archive_dir == null) "https" else "offline");
-    var it = packages.iterator();
-    while (it.next()) |id| {
-        const package = pins.get(id);
-        const archive = b.fmt("{s}{s}{s}", .{ pins.package_prefix, package.versioned_name, pins.package_suffix });
-        run.addArgs(&.{ @tagName(id), package.sha256 });
-        if (archive_dir) |dir|
-            run.addFileArg(.{ .cwd_relative = b.pathJoin(&.{ dir, archive }) })
-        else
-            run.addArg(archive);
+    fn absoluteOption(b: *Build, name: []const u8, description: []const u8) ?[]const u8 {
+        const path = b.option([]const u8, name, description);
+        if (path) |value| if (!std.fs.path.isAbsolute(value))
+            std.debug.panic("-D{s} must be an absolute path", .{name});
+        return path;
     }
-    return sdk;
-}
+
+    pub fn tracy(archives: Archives) Path {
+        const local = absoluteOption(archives.b, "tracy-archive", "Override the pinned Tracy archive with an absolute file path");
+        return archives.source(pins.tracy_source, local);
+    }
+
+    pub fn texinfo(archives: Archives) Path {
+        return archives.source(pins.texinfo_source, null);
+    }
+
+    fn source(archives: Archives, pin: pins.Source, override: ?[]const u8) Path {
+        const b = archives.b;
+        const local = override orelse if (archives.mirror) |dir| b.pathJoin(&.{ dir, pin.filename }) else null;
+        const run = b.addRunArtifact(archives.unpack);
+        run.step.name = b.fmt("prepare {s}", .{pin.filename});
+        archives.ready.dependOn(&run.step);
+        const out = run.addOutputDirectoryArg(pin.root);
+        run.addArgs(&.{ "source", if (local == null) "https" else "offline", pin.root, pin.sha256 });
+        if (local) |file| run.addFileArg(.{ .cwd_relative = file }) else run.addArg(pin.url);
+        return out.path(b, pin.root);
+    }
+
+    fn ucrt(archives: Archives, packages: Selection, jit: bool) Path {
+        const b = archives.b;
+        const run = b.addRunArtifact(archives.unpack);
+        run.step.name = if (jit) "prepare pinned GCC/libgccjit SDK" else "prepare pinned UCRT libraries";
+        archives.ready.dependOn(&run.step);
+        const sdk = run.addOutputDirectoryArg(if (jit) "managed-ucrt-jit" else "managed-ucrt");
+        run.addArg(if (jit) "jit" else "libraries");
+        run.addArg(if (archives.ucrt_mirror == null) "https" else "offline");
+        var it = packages.iterator();
+        while (it.next()) |id| {
+            const package = pins.get(id);
+            const filename = b.fmt("{s}{s}{s}", .{ pins.package_prefix, package.versioned_name, pins.package_suffix });
+            run.addArgs(&.{ @tagName(id), package.sha256 });
+            if (archives.ucrt_mirror) |dir|
+                run.addFileArg(.{ .cwd_relative = b.pathJoin(&.{ dir, filename }) })
+            else
+                run.addArg(b.fmt("{s}{s}", .{ pins.ucrt_base, filename }));
+        }
+        return sdk;
+    }
+
+    /// A dependency of install alone is insufficient: Zig schedules siblings
+    /// concurrently. Gate compile steps themselves, except the fetch bootstrap.
+    pub fn gateCompiles(archives: Archives) void {
+        var seen: std.AutoHashMapUnmanaged(*Build.Step, void) = .empty;
+        for (archives.b.top_level_steps.values()) |top| archives.gate(&seen, &top.step);
+    }
+
+    fn gate(archives: Archives, seen: *std.AutoHashMapUnmanaged(*Build.Step, void), step: *Build.Step) void {
+        if (step == archives.ready or step == &archives.unpack.step) return;
+        if ((seen.getOrPut(archives.b.allocator, step) catch @panic("OOM")).found_existing) return;
+        for (step.dependencies.items) |prereq| archives.gate(seen, prereq);
+        if (step.cast(Build.Step.Compile)) |compile| {
+            for (compile.getCompileDependencies(true)) |linked| archives.gate(seen, &linked.step);
+            step.dependOn(archives.ready);
+        }
+    }
+};

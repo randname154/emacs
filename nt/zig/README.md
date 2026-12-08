@@ -151,15 +151,31 @@ zig build package-win32 -Doptimize=ReleaseSafe `
 zig build package-win32 -Doptimize=ReleaseSafe -Dwith-all=true -Dwith-libgmp=true
 ```
 
-The managed source recipes for zlib, SQLite and Tree-sitter in
-`win32-deps.zig` download SHA-256-pinned upstream archives and compile
-their DLLs with Zig. The other libraries and their DLL dependencies
-come from version-pinned native x64 UCRT binary archives.
-`managed-ucrt-pins.zig` lists their SHA-256 digests and DLL dependency
-edges. A host tool compiled by Zig verifies each archive before
-extracting it. Nothing from MSYS2 is installed or executed. A local
-mirror of the exact UCRT binary archives can be supplied with
-`-Dmanaged-archive-dir=...`; the same digests are checked.
+Start with the same dependency switches you intend to build with:
+
+```powershell
+zig build fetch-deps -Dprofile=upstream -Dwith-native-compilation=aot -Dwith-tracy=true -Dinfo=true --summary all
+```
+
+`fetch-deps` downloads, verifies SHA-256, and extracts the selected archives
+into Zig's build cache. It builds only the host-side preparation helper,
+not Emacs or the dependency libraries. Normal builds also wait for this
+stage before compiling. Options select only the required archives and
+their transitive dependencies. Use the same options and caches when
+building after prefetch. To fail on a cache miss rather than download
+during that build, set `$env:EMACS_ZIG_DEPS_OFFLINE = '1'`.
+
+`nt/zig/dependency-lock.zig` holds the source URLs, archive names,
+SHA-256 hashes, and UCRT package versions and transitive dependencies.
+Zig compiles zlib, SQLite, Tree-sitter, and the optional Tracy and makeinfo
+tools from pinned sources. The remaining managed libraries and GCC SDK
+are native x64 UCRT archives; MSYS2 is not installed or executed.
+
+Use `-Ddeps-archive-dir=C:\archives` with a flat directory of the exact
+archives to prepare dependencies on a disconnected machine. Files are
+checked against the same pins. The existing `-Dmanaged-archive-dir` and
+`-Dtracy-archive` flags override that directory for UCRT and Tracy,
+respectively. A user-supplied SDK is not an archive managed by Zig.
 
 `zig build win32-deps` with the same feature switches stages just the
 managed DLLs. Full builds include managed DLLs by default. Passing

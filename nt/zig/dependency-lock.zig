@@ -1,7 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Immutable archive pins for libraries not built from source by this graph.
+//! Locked third-party inputs for the native Windows Zig build.
 //! Transitive packages describe imports of bin/*.dll, not package-manager
 //! dependencies of unrelated tools. Windows system DLLs are not listed.
+pub const Source = struct {
+    filename: []const u8,
+    root: []const u8,
+    url: []const u8,
+    sha256: []const u8,
+};
+
+pub const zlib_source: Source = .{
+    .filename = "zlib-1.3.1.tar.gz",
+    .root = "zlib-1.3.1",
+    .url = "https://zlib.net/fossils/zlib-1.3.1.tar.gz",
+    .sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23",
+};
+pub const sqlite_source: Source = .{
+    .filename = "sqlite-autoconf-3500400.tar.gz",
+    .root = "sqlite-autoconf-3500400",
+    .url = "https://www.sqlite.org/2025/sqlite-autoconf-3500400.tar.gz",
+    .sha256 = "a3db587a1b92ee5ddac2f66b3edb41b26f9c867275782d46c3a088977d6a5b18",
+};
+pub const tree_sitter_source: Source = .{
+    .filename = "tree-sitter-0.25.10.tar.gz",
+    .root = "tree-sitter-0.25.10",
+    .url = "https://codeload.github.com/tree-sitter/tree-sitter/tar.gz/refs/tags/v0.25.10",
+    .sha256 = "ad5040537537012b16ef6e1210a572b927c7cdc2b99d1ee88d44a7dcdc3ff44c",
+};
+pub const tracy_source: Source = .{
+    .filename = "tracy-0.15.0.tar.gz",
+    .root = "tracy-0.15.0",
+    .url = "https://codeload.github.com/wolfpld/tracy/tar.gz/refs/tags/v0.15.0",
+    .sha256 = "3d57da54aa67d7875da1e8fecd0bd5957675cef73c27dd52bffb6ab8d290a5e6",
+};
+pub const texinfo_source: Source = .{
+    .filename = "texinfo-4.13a.tar.gz",
+    .root = "texinfo-4.13",
+    .url = "https://ftp.gnu.org/gnu/texinfo/texinfo-4.13a.tar.gz",
+    .sha256 = "1303e91a1c752b69a32666a407e9fbdd6e936def4b09bc7de30f416301530d68",
+};
+
+pub const ucrt_base = "https://repo.msys2.org/mingw/ucrt64/";
 pub const package_prefix = "mingw-w64-ucrt-x86_64-";
 pub const package_suffix = "-any.pkg.tar.zst";
 

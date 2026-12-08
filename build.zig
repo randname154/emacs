@@ -2,7 +2,8 @@
 const std = @import("std");
 const Options = @import("nt/zig/win32-options.zig").Options;
 const Version = @import("nt/zig/version.zig");
-const ManagedDeps = @import("nt/zig/win32-deps.zig").ManagedDeps;
+const Win32Deps = @import("nt/zig/win32-deps.zig");
+const ManagedDeps = Win32Deps.ManagedDeps;
 
 // Native Windows x64 build for the pinned GNU/UCRT profile.
 pub fn build(b: *std.Build) void {
@@ -18,8 +19,11 @@ pub fn build(b: *std.Build) void {
     const version = Version.read(b);
     const optimize = b.standardOptimizeOption(.{});
     const options = Options.parse(b);
-    const live_output = b.option(bool, "live-build-output", "Stream download and editor-stage output for CI diagnostics (reruns those steps)") orelse false;
-    const managed = ManagedDeps.add(b, target, options, live_output);
+    const live_output = b.option(bool, "live-build-output", "Stream editor-stage output for CI diagnostics (reruns those steps)") orelse false;
+    const archives = Win32Deps.Archives.init(b);
+    const managed = ManagedDeps.add(b, target, options, archives);
+    const with_tracy = b.option(bool, "with-tracy", "Compile the optional Tracy profiler client") orelse false;
+    const tracy_source = if (with_tracy) archives.tracy() else null;
     const dep_step = b.step("win32-deps", "Build or fetch and stage just the selected Zig-managed DLLs");
     if (managed.bin_dir) |bin| dep_step.dependOn(&b.addInstallDirectory(.{
         .source_dir = bin,
@@ -57,10 +61,10 @@ pub fn build(b: *std.Build) void {
 
     const info = b.option(bool, "info", "Generate and install the GNU Info manuals") orelse host_is_windows;
     const makeinfo_step = b.step("win32-makeinfo", "Build the optional makeinfo helper (-Dinfo=true)");
-    const makeinfo = if (info) @import("nt/zig/texinfo/build-makeinfo.zig").add(b, target) else null;
+    const makeinfo = if (info) @import("nt/zig/texinfo/build-makeinfo.zig").add(b, target, archives.texinfo()) else null;
     if (makeinfo) |exe| makeinfo_step.dependOn(&b.addInstallArtifact(exe, .{}).step);
     const package = b.step("package-win32", "Create a portable ZIP of the installed Windows editor");
-    if (addCoreStep(b, target, optimize, generators, resource, paths, options, managed, editor_config, version)) |core| {
+    if (addCoreStep(b, target, optimize, generators, resource, paths, options, managed, editor_config, version, tracy_source)) |core| {
         if (host_is_windows) {
             const external_bin = dependencyBin(b, options);
             const jit: ?std.Build.LazyPath = if (options.precompile())
@@ -95,6 +99,7 @@ pub fn build(b: *std.Build) void {
             "Full editor build requires a native x86_64 Windows host; use win32-* for cross-build diagnostics.",
         ).step);
     }
+    archives.gateCompiles();
 }
 
 fn configureModule(b: *std.Build, module: *std.Build.Module, config: std.Build.LazyPath) void {
@@ -396,7 +401,7 @@ fn makeDocRun(b: *std.Build, doc: *std.Build.Step.Compile, host: ?[]const u8) ?*
 
 const Core = struct { temacs: std.Build.LazyPath, doc: std.Build.LazyPath };
 
-fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Generators, resource: std.Build.LazyPath, paths: *std.Build.Step.ConfigHeader, options: Options, managed: ManagedDeps, config: std.Build.LazyPath, version: Version) ?Core {
+fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Generators, resource: std.Build.LazyPath, paths: *std.Build.Step.ConfigHeader, options: Options, managed: ManagedDeps, config: std.Build.LazyPath, version: Version, tracy_source: ?std.Build.LazyPath) ?Core {
     const core = b.step("win32-core", "Build the temacs C executable (without a Lisp dump)");
     const doc_data = b.step("win32-doc", "Generate the platform-independent etc/DOC");
     const stamp_core = b.step("win32-stamped-core", "Stamp temacs.exe as input for the portable dumper");
@@ -415,7 +420,6 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
         doc.addFileInput(b.path("src").path(b, input.source));
     }
     gen.addArg("-g");
-    const with_tracy = b.option(bool, "with-tracy", "Compile the optional Tracy profiler client") orelse false;
     const extra = options.extraSources(b);
     const filenames = b.allocator.alloc([]const u8, doc_sources.len + extra.len) catch @panic("OOM");
     @memcpy(filenames[0..doc_sources.len], &doc_sources);
@@ -435,7 +439,7 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
         gen.addFileInput(b.path("src").path(b, c));
         doc.addFileInput(b.path("src").path(b, c));
     }
-    if (with_tracy) {
+    if (tracy_source != null) {
         for ([_]*std.Build.Step.Run{ gen, doc }) |scan| {
             scan.addArg("emacs-tracy.o");
             scan.addFileInput(b.path("src/emacs-tracy.c"));
@@ -457,8 +461,8 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     module.addIncludePath(headers.getDirectory());
     module.addConfigHeader(paths);
     module.addCMacro("emacs", "1");
-    if (with_tracy)
-        @import("nt/zig/tracy.zig").add(b, module);
+    if (tracy_source) |source|
+        @import("nt/zig/tracy.zig").add(b, module, source);
     module.addCSourceFiles(.{
         .root = b.path("src"),
         .files = all_sources.items,

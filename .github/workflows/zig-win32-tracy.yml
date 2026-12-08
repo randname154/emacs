@@ -13,6 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         profile: [smoke, full]
+    env:
+      DEP_FLAGS: ${{ matrix.profile == 'full' && '-Dprofile=upstream -Dwith-native-compilation=aot -Dinfo=true' || '-Dinfo=false' }}
     defaults:
       run:
         shell: pwsh
@@ -28,18 +30,12 @@ jobs:
           }
           Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
           "EMACS_ZIG_DIR=$(Join-Path $env:RUNNER_TEMP 'zig-x86_64-windows-0.17.0')" >> $env:GITHUB_ENV
-      - name: Build instrumented portable Emacs
-        env:
-          BUILD_PROFILE: ${{ matrix.profile }}
+      - name: Fetch and verify the build dependencies
         run: |
           $ErrorActionPreference = 'Stop'
           $env:Path = $env:EMACS_ZIG_DIR
-          [string[]]$buildOptions = if ($env:BUILD_PROFILE -eq 'full') {
-            @('-Dprofile=upstream', '-Dwith-native-compilation=aot', '-Dinfo=true')
-          } else {
-            @('-Dinfo=false')
-          }
-          zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe -Dlive-build-output=true @buildOptions --summary all
+          $buildOptions = $env:DEP_FLAGS -split ' '
+          zig build fetch-deps -Dwith-tracy=true @buildOptions --summary all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch the pinned official Tracy capture tools
         run: |
@@ -52,6 +48,15 @@ jobs:
           $dir = Join-Path $env:RUNNER_TEMP 'tracy-cli'
           Expand-Archive -LiteralPath $archive -DestinationPath $dir
           "TRACY_CLI=$dir" >> $env:GITHUB_ENV
+      - name: Build instrumented portable Emacs without dependency downloads
+        env:
+          EMACS_ZIG_DEPS_OFFLINE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:Path = $env:EMACS_ZIG_DIR
+          $buildOptions = $env:DEP_FLAGS -split ' '
+          zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe -Dlive-build-output=true @buildOptions --summary all
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate the relocated ZIP through an actual on-demand capture
         env:
           BUILD_PROFILE: ${{ matrix.profile }}

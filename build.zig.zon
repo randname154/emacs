@@ -3,12 +3,5 @@
     .version = "32.0.50",
     .fingerprint = 0x281010b147dbcb88,
     .minimum_zig_version = "0.17.0",
-    .dependencies = .{
-        .texinfo = .{
-            .url = "https://ftp.gnu.org/gnu/texinfo/texinfo-4.13a.tar.gz",
-            .hash = "N-V-__8AAFIjlQD3HFMNP-Vvb0QJjSO20EPhj8GdqIRR1Wau",
-            .lazy = true,
-        },
-    },
     .paths = .{""},
 }

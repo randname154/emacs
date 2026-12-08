@@ -5,7 +5,6 @@ const builtin = @import("builtin");
 const Dir = std.Io.Dir;
 const eq = std.mem.eql;
 const Mode = enum { libraries, jit, source };
-const prefix = "https://repo.msys2.org/mingw/ucrt64/";
 
 // MSYS2 uses 32 MiB windows, exceeding Zig 0.17's package fetcher's 8 MiB limit.
 const window_len = 32 << 20;
@@ -24,6 +23,10 @@ pub fn main(init: std.process.Init) !void {
         for ([_][]const u8{ "include", "bin", "licenses" }) |sub| try out.createDirPath(io, sub);
     }
     const offline = if (eq(u8, args[3], "offline")) true else if (eq(u8, args[3], "https")) false else return error.InvalidMode;
+    if (!offline and eq(u8, init.environ_map.get("EMACS_ZIG_DEPS_OFFLINE") orelse "", "1")) {
+        std.log.err("dependency cache miss: run fetch-deps with the same build options first", .{});
+        return error.OfflineDependencyCacheMiss;
+    }
     var client: std.http.Client = .{ .allocator = init.gpa, .io = io };
     defer client.deinit();
     if (!offline) try client.initDefaultProxies(a, init.environ_map);
@@ -41,7 +44,7 @@ pub fn main(init: std.process.Init) !void {
         const compressed = (if (offline)
             cwd.readFileAlloc(io, location, init.gpa, .limited(archive_limit))
         else
-            download(&client, init, if (mode == .source) location else try std.fmt.allocPrint(a, "{s}{s}", .{ prefix, location }), &use_curl)) catch |err| {
+            download(&client, init, location, &use_curl)) catch |err| {
             std.log.err("reading pinned package {s}: {t}", .{ location, err });
             return err;
         };
