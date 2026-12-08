@@ -34,12 +34,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $env:Path = $env:EMACS_ZIG_DIR
-          $profile = if ($env:BUILD_PROFILE -eq 'full') {
+          [string[]]$buildOptions = if ($env:BUILD_PROFILE -eq 'full') {
             @('-Dprofile=upstream', '-Dwith-native-compilation=aot', '-Dinfo=true')
           } else {
             @('-Dinfo=false')
           }
-          zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe -Dlive-build-output=true @profile --summary all
+          zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe -Dlive-build-output=true @buildOptions --summary all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch the pinned official Tracy capture tools
         run: |
