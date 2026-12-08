@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lisp.h"
+#include "coding.h"
 #include "emacs-tracy.h"
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -25,6 +26,9 @@ static volatile LONG64 active_since;
 
 bool emacs_tracy_enabled;
 extern uint64_t emacs_tracy_connection (void);
+#ifdef EMACS_TRACY_SAMPLING
+extern int emacs_tracy_sampling_active (void);
+#endif
 
 static struct symbol_location
 {
@@ -71,6 +75,32 @@ emacs_tracy_scope_begin (struct emacs_tracy_scope *s,
   s->previous = set_active (active ? (previous ? previous : ticks ()) : 0);
 }
 
+static uint64_t
+frame_budget_ticks (void)
+{
+  return (frequency + frames_per_second - 1) / frames_per_second;
+}
+
+void
+emacs_tracy_scope_text (struct emacs_tracy_scope *s, Lisp_Object text)
+{
+  if (!TracyCIsConnected || !STRINGP (text))
+    return;
+  /* Tracy copies these bytes synchronously. Never retain a GC-owned
+     pointer; only filename annotations pay for UTF-8 conversion. */
+  Lisp_Object encoded = ENCODE_UTF_8 (text);
+  const char *data = SSDATA (encoded);
+  size_t len = SBYTES (encoded);
+  if (len >= UINT16_MAX)
+    {
+      len = UINT16_MAX - 1;
+      while (((unsigned char) data[len] & 0xc0) == 0x80)
+        --len;
+    }
+  if (len)
+    TracyCZoneText (s->zone, data, len);
+}
+
 void
 emacs_tracy_scope_end (void *arg)
 {
@@ -80,7 +110,18 @@ emacs_tracy_scope_end (void *arg)
     return;
   uint64_t current
     = (uint64_t) InterlockedCompareExchange64 (&active_since, 0, 0);
-  set_active (s->previous && !current ? ticks () : s->previous);
+  uint64_t now = !s->previous || !current ? ticks () : 0;
+  set_active (s->previous && !current ? now : s->previous);
+  /* A completed busy segment can outrun the budget between two samples.
+     Do not rely on the heartbeat alone to report it. */
+  if (s->zone.active && !s->previous && current && now >= current
+      && now - current >= frame_budget_ticks ())
+    {
+      TracyCZoneColor (s->zone, 0xe6634b);
+      TracyCZoneValue (s->zone, (now - current) * 1000000 / frequency);
+      TracyCMessageLC ("Emacs main thread exceeded 16.67 ms (completed)",
+                       0xe6634b);
+    }
   TracyCZoneEnd (s->zone);
 }
 
@@ -253,7 +294,7 @@ mark_frames (void *unused)
   HANDLE timer = CreateWaitableTimerExW (NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                         TIMER_MODIFY_STATE | SYNCHRONIZE);
   HANDLE events[] = { stop_event, timer };
-  uint64_t base = ticks (), frame = 1, last_slow = 0;
+  uint64_t base = ticks (), frame = 1, last_slow = 0, connection = 0;
   for (;;)
     {
       uint64_t deadline = base + frame * frequency / frames_per_second;
@@ -280,14 +321,31 @@ mark_frames (void *unused)
       uint64_t since
         = (uint64_t) InterlockedCompareExchange64 (&active_since, 0, 0);
       uint64_t busy = since && since <= now ? now - since : 0;
-      if (!TracyCIsConnected)
+      uint64_t epoch = emacs_tracy_connection ();
+      if (!epoch)
         {
-          last_slow = 0;
+          connection = last_slow = 0;
           continue;
         }
-      TracyCFrameMarkNamed ("Emacs 60 Hz heartbeat");
+      /* Keep a fixed-cadence reference, but don't paint the main Frames
+         track as perfectly smooth during a missed responsiveness deadline.
+         The primary interval spans each tick we defer while Emacs is busy. */
+      TracyCFrameMarkNamed ("Emacs 60 Hz reference");
+      if (epoch != connection || !since)
+        TracyCFrameMark;
+      if (epoch != connection)
+        {
+          connection = epoch;
+          last_slow = 0;
+#ifdef EMACS_TRACY_SAMPLING
+          if (emacs_tracy_sampling_active ())
+            TracyCMessageL ("Emacs CPU stack sampling: Windows ETW active");
+          else
+            TracyCMessageL ("Emacs CPU stack sampling: Windows ETW unavailable");
+#endif
+        }
       TracyCPlot ("Emacs main busy duration (ms)", busy * 1000.0 / frequency);
-      if (busy >= (frequency + frames_per_second - 1) / frames_per_second
+      if (busy >= frame_budget_ticks ()
           && since != last_slow)
         {
           TracyCMessageL ("Emacs main thread exceeded 16.67 ms outside select");

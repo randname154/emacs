@@ -20,6 +20,23 @@
     (let ((overriding-local-map map))
       (execute-kbd-macro (kbd "<f9>")))))
 
+(defun tracy-test-load-paths ()
+  (let* ((dir (make-temp-file "tracy-load-test-" t))
+         (load-path (cons dir load-path))
+         (source (expand-file-name "tracy-ci-load-source.el" dir))
+         (feature (expand-file-name "tracy-ci-require-feature.el" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file source (insert "nil\n"))
+          (with-temp-file feature (insert "(provide 'tracy-ci-require-feature)\n"))
+          (unless (byte-compile-file feature)
+            (error "could not create .elc fixture"))
+          (load source nil t t)
+          (require 'tracy-ci-require-feature)
+          ;; Requiring a provided feature must not create a second file zone.
+          (require 'tracy-ci-require-feature))
+      (delete-directory dir t))))
+
 (byte-compile 'tracy-test-return)
 (byte-compile 'tracy-test-root)
 
@@ -37,6 +54,9 @@
       (sleep-for 0.03))
     (unless (and token (tracy-zone-end token))
       (error "tracy-zone-begin never observed a live connection")))
+  ;; Give both continuous frame sets idle frames before the deliberate stall.
+  (sleep-for 0.08)
+  (tracy-test-load-paths)
   (let ((outer (tracy-zone-begin "ci-manual"))
         (inner (tracy-zone-begin "ci-manual")))
     (unless (and outer inner (not (eq outer inner))

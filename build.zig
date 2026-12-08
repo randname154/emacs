@@ -23,6 +23,7 @@ pub fn build(b: *std.Build) void {
     const archives = Win32Deps.Archives.init(b);
     const managed = ManagedDeps.add(b, target, options, archives);
     const with_tracy = b.option(bool, "with-tracy", "Compile the optional Tracy profiler client") orelse false;
+    const tracy_sampling = b.option(bool, "tracy-sampling", "Collect native CPU stacks with Windows ETW (requires elevation)") orelse true;
     const tracy_source = if (with_tracy) archives.tracy() else null;
     const dep_step = b.step("win32-deps", "Build or fetch and stage just the selected Zig-managed DLLs");
     if (managed.bin_dir) |bin| dep_step.dependOn(&b.addInstallDirectory(.{
@@ -64,7 +65,7 @@ pub fn build(b: *std.Build) void {
     const makeinfo = if (info) @import("nt/zig/texinfo/build-makeinfo.zig").add(b, target, archives.texinfo()) else null;
     if (makeinfo) |exe| makeinfo_step.dependOn(&b.addInstallArtifact(exe, .{}).step);
     const package = b.step("package-win32", "Create a portable ZIP of the installed Windows editor");
-    if (addCoreStep(b, target, optimize, generators, resource, paths, options, managed, editor_config, version, tracy_source)) |core| {
+    if (addCoreStep(b, target, optimize, generators, resource, paths, options, managed, editor_config, version, tracy_source, tracy_sampling)) |core| {
         if (host_is_windows) {
             const external_bin = dependencyBin(b, options);
             const jit: ?std.Build.LazyPath = if (options.precompile())
@@ -401,7 +402,7 @@ fn makeDocRun(b: *std.Build, doc: *std.Build.Step.Compile, host: ?[]const u8) ?*
 
 const Core = struct { temacs: std.Build.LazyPath, doc: std.Build.LazyPath };
 
-fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Generators, resource: std.Build.LazyPath, paths: *std.Build.Step.ConfigHeader, options: Options, managed: ManagedDeps, config: std.Build.LazyPath, version: Version, tracy_source: ?std.Build.LazyPath) ?Core {
+fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, deps: Generators, resource: std.Build.LazyPath, paths: *std.Build.Step.ConfigHeader, options: Options, managed: ManagedDeps, config: std.Build.LazyPath, version: Version, tracy_source: ?std.Build.LazyPath, tracy_sampling: bool) ?Core {
     const core = b.step("win32-core", "Build the temacs C executable (without a Lisp dump)");
     const doc_data = b.step("win32-doc", "Generate the platform-independent etc/DOC");
     const stamp_core = b.step("win32-stamped-core", "Stamp temacs.exe as input for the portable dumper");
@@ -462,7 +463,7 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     module.addConfigHeader(paths);
     module.addCMacro("emacs", "1");
     if (tracy_source) |source|
-        @import("nt/zig/tracy.zig").add(b, module, source);
+        @import("nt/zig/tracy.zig").add(b, module, source, tracy_sampling);
     module.addCSourceFiles(.{
         .root = b.path("src"),
         .files = all_sources.items,
@@ -489,6 +490,14 @@ fn addCoreStep(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     temacs.stack_size = 0x00800000;
     temacs.image_base = 0x400000000;
     core.dependOn(&b.addInstallArtifact(temacs, .{}).step);
+    if (tracy_source != null) {
+        const symbols = b.step("win32-tracy-symbols", "Install the Emacs PDB separately for Tracy stack symbolization");
+        if (temacs.producesPdbFile()) {
+            symbols.dependOn(&b.addInstallFile(temacs.getEmittedPdb(), "symbols/temacs-unstamped.pdb").step);
+        } else {
+            symbols.dependOn(&b.addFail("Tracy symbols require a build that emits a Windows PDB (for example -Doptimize=ReleaseSafe).").step);
+        }
+    }
     const stamp = if (b.graph.host.result.os.tag == .windows and b.graph.host.result.cpu.arch == .x86_64)
         b.addRunArtifact(deps.stamp)
     else if (host_stamp) |path|

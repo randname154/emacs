@@ -43,4 +43,31 @@ $messages = (& $csvexport -m $Output) -join "`n"
 if ($LASTEXITCODE -ne 0 -or !$messages.Contains('Emacs main thread exceeded 16.67 ms outside select')) {
     throw 'Heartbeats did not report an over-budget main-thread command'
 }
-Write-Host 'Verified actual Tracy capture: Lisp zones, excluded marker APIs and heartbeat stall'
+if (!$messages.Contains('Emacs main thread exceeded 16.67 ms (completed)')) {
+    throw 'Missing exact main-thread over-budget completion marker'
+}
+$sampleStatus = @($messages -split "`n" | Where-Object {
+    $_.Contains('Emacs CPU stack sampling: Windows ETW ')
+})
+if ($sampleStatus.Count -ne 1) { throw 'Missing Windows sampling capability message' }
+Write-Host $sampleStatus[0]
+$fileZones = @(& $csvexport -u -f 'Load Lisp file' $Output)
+if ($LASTEXITCODE -ne 0) { throw 'Failed to export Lisp load zones' }
+foreach ($file in @('tracy-ci-load-source.el', 'tracy-ci-require-feature.elc')) {
+    $escaped = [regex]::Escape($file)
+    $count = @($fileZones | Where-Object { $_ -match ",[A-Za-z]:[/\\].*tracy-load-test-.*[/\\]$escaped$" }).Count
+    if ($count -ne 1) { throw "Expected one live file zone with the resolved path: $file" }
+}
+$frames = @(& $csvexport -F $Output)
+if ($LASTEXITCODE -ne 0) { throw 'Failed to export Tracy frame statistics' }
+$sets = @($frames | ConvertFrom-Csv)
+# Tracy 0.15's CSV exporter may show the unnamed base set as ???.
+$main = @($sets | Where-Object { $_.frame_set -in @('???', 'Frames', '') })
+$reference = @($sets | Where-Object { $_.frame_set -eq 'Emacs 60 Hz reference' })
+if ($main.Count -ne 1 -or $reference.Count -ne 1 -or
+    [long]$main[0].max_ns -lt 100000000 -or
+    [long]$main[0].max_ns -le [long]$reference[0].max_ns) {
+    throw "The primary frame chart did not expose the deliberate main-thread stall: $($frames -join '; ')"
+}
+Write-Host "Primary frame max $($main[0].max_ns) ns; 60 Hz reference max $($reference[0].max_ns) ns"
+Write-Host 'Verified live Tracy: Lisp calls, resolved file paths, marker exclusion and missed primary frame deadlines'

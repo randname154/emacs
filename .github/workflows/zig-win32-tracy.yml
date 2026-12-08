@@ -55,7 +55,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:Path = $env:EMACS_ZIG_DIR
           $buildOptions = $env:DEP_FLAGS -split ' '
-          zig build package-win32 -Dwith-tracy=true -Doptimize=ReleaseSafe @buildOptions --summary all
+          zig build package-win32 win32-tracy-symbols -Dwith-tracy=true -Doptimize=ReleaseSafe @buildOptions --summary all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate the relocated ZIP through an actual on-demand capture
         env:
@@ -87,6 +87,9 @@ jobs:
               }
             }
           }
+          # Emacs is copied from temacs; retain the original PDB basename
+          # from its PE CodeView record, outside the portable ZIP.
+          Copy-Item -LiteralPath 'zig-out/symbols/temacs-unstamped.pdb' -Destination (Join-Path $dest 'bin')
           ./nt/zig/tracy-ci.ps1 -Editor $editor -Tools $env:TRACY_CLI -Output (Join-Path $env:RUNNER_TEMP 'emacs-live.tracy')
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.profile == 'full'
@@ -95,6 +98,12 @@ jobs:
           path: zig-out/emacs-*-x86_64-windows.zip
           if-no-files-found: error
           compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.profile == 'full'
+        with:
+          name: emacs-32-tracy-symbols-windows-x64
+          path: zig-out/symbols/temacs-unstamped.pdb
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: success()
         with:

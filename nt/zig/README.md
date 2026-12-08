@@ -252,7 +252,9 @@ $env:EMACS_TRACY = '1'
 .\zig-out\bin\runemacs.exe
 ```
 
-The portable ZIP is in `zig-out`. Live editor and manual build output is\nenabled by default; use `-Dlive-build-output=false` for quiet, cacheable\nstaging steps.
+The portable ZIP is in `zig-out`. Live editor and manual build output is
+enabled by default; use `-Dlive-build-output=false` for quiet, cacheable
+staging steps.
 
 Tracy 0.15.0 is built statically by Zig
 from a SHA-256-pinned source archive; `-Dtracy-archive=<absolute file>`
@@ -264,9 +266,31 @@ Lisp switch or file exporter.
 The main thread shows key sequence handling, pre/post-command hooks,
 command dispatch, redisplay, GC, input/process waits and Lisp calls that
 have an Emacs backtrace frame. The separate 60 Hz heartbeat is a reference
-grid, not a render loop. It flags observed main-thread spans longer than
-16.67 ms and excludes intentional select waits. Lisp symbols cache an
-index in a fixed process-lifetime source-location pool; no per-call heap
+grid, not a render loop. In Tracy, **Frames** is the primary responsiveness
+chart: an ideal 60 Hz tick is deferred while instrumented main-thread work
+is still active, so missed deadlines extend the primary frame. The
+**Emacs 60 Hz reference** track continues to mark the timer ticks. This
+is not actual presentation FPS: a short command can straddle a deadline,
+and scheduled timer jitter can affect the charts. Use the corresponding
+main-thread zone for exact elapsed time. Busy segments over 16.67 ms
+are also flagged at completion, even if the heartbeat did not sample
+them. Intentional select waits are not counted as busy work.
+`Load Lisp file` zones carry the actual selected path as zone text,
+including file loads triggered by `require`. A previously provided
+feature performs no file load and adds no file zone.
+
+With Tracy enabled, Windows CPU stack sampling can supplement
+instrumented zones. It samples native CPU stacks, not interpreted Lisp
+function names. It uses Windows ETW; launch Emacs from an elevated
+PowerShell with `EMACS_TRACY=1` and attach the viewer. Without elevation,
+ordinary zone profiling still works. The connection message reports
+whether ETW started. Sampling defaults to 1 kHz and can be excluded at
+build time with `-Dtracy-sampling=false`. Fetch the matching symbols artifact
+or add `win32-tracy-symbols` alongside `package-win32` in the same build
+command, then copy `zig-out/symbols/temacs-unstamped.pdb` beside
+`bin/emacs.exe`. The PDB is separate from the portable ZIP.
+
+Lisp symbols cache an index in a fixed process-lifetime source-location pool; no per-call heap
 allocation or hash lookup is needed by the Emacs instrumentation. The
 Tracy recorder still has its own queue and overhead. Anonymous functions
 and symbols beyond the fixed pool use generic labels; native-inlined

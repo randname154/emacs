@@ -32,6 +32,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <math.h>
 #include <stat-time.h>
 #include "lisp.h"
+#include "emacs-tracy.h"
 #include "dispextern.h"
 #include "intervals.h"
 #include "character.h"
@@ -1244,7 +1245,14 @@ Return t if the file exists and loads successfully.  */)
       else
 	handler = Ffind_file_name_handler (found, Qload);
       if (! NILP (handler))
-	return calln (handler, Qload, found, noerror, nomessage, Qt);
+	{
+	  /* This is the name selected by openp, not the original request.
+	     The handler may do further processing (e.g., decompress it).  */
+	  EMACS_TRACY_BEGIN (handled_load, "Load Lisp file via handler", true);
+	  EMACS_TRACY_TEXT (handled_load, found);
+	  Lisp_Object val = calln (handler, Qload, found, noerror, nomessage, Qt);
+	  return unbind_to (count, val);
+	}
 #ifdef DOS_NT
       /* Tramp has to deal with semi-broken packages that prepend
 	 drive letters to remote files.  For that reason, Tramp
@@ -1278,6 +1286,13 @@ Return t if the file exists and loads successfully.  */)
 				 &fd);
     }
 #endif
+
+  /* FOUND preserves the actual suffix (.el, .elc, .eln or module).
+     The effective name below is for load history, not instrumentation.
+     The existing unbind_to (count) also ends this zone.  */
+  EMACS_TRACY_BEGIN (load_zone, "Load Lisp file", true);
+  if (lread_fd_p)
+    EMACS_TRACY_TEXT (load_zone, found);
 
 #ifdef HAVE_MODULES
   bool is_module =
