@@ -5,9 +5,9 @@ pub fn add(b: *std.Build, editor: *std.Build.Module) void {
     const local = b.option([]const u8, "tracy-archive", "Absolute path to the SHA-256-pinned Tracy source archive (optional offline mirror)");
     const source = @import("win32-deps.zig").pinnedSource(
         b,
-        "tracy-0.14.1",
-        "https://codeload.github.com/wolfpld/tracy/tar.gz/refs/tags/v0.14.1",
-        "bf4af567e9c7524d07f3caa745fad02fb33bd5694f11910750382d1efbb251c1",
+        "tracy-0.15.0",
+        "https://codeload.github.com/wolfpld/tracy/tar.gz/refs/tags/v0.15.0",
+        "3d57da54aa67d7875da1e8fecd0bd5957675cef73c27dd52bffb6ab8d290a5e6",
         local,
     );
     const public = source.path(b, "public");

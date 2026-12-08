@@ -235,11 +235,11 @@ $env:EMACS_TRACY = '1'
 .\zig-out\bin\runemacs.exe
 ```
 
-The portable ZIP is in `zig-out`. Tracy 0.14.1 is built statically by Zig
+The portable ZIP is in `zig-out`. Tracy 0.15.0 is built statically by Zig
 from a SHA-256-pinned source archive; `-Dtracy-archive=<absolute file>`
 uses an exact offline mirror. Normal builds do not include Tracy. When
 compiled in, `EMACS_TRACY=1` starts a localhost-only on-demand Tracy
-client. Connect the Tracy 0.14.1 viewer to localhost. There is no separate
+client. Connect the Tracy 0.15.0 viewer to localhost. There is no separate
 Lisp switch or file exporter.
 
 The main thread shows key sequence handling, pre/post-command hooks,
