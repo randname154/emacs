@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const std = @import("std");
+const process = @import("build-process.zig");
 const charset = @import("charsets.zig");
 const unicode = @import("unicode-early.zig");
 const Dir = std.Io.Dir;
@@ -27,7 +28,7 @@ pub fn main(init: std.process.Init) !void {
     const out = try std.fs.path.resolve(a, &.{args[2]});
     const source = try cwd.openDir(io, root, .{});
     const stage = try cwd.createDirPathOpen(io, out, .{});
-    std.debug.print("Staging Lisp and runtime data\n", .{});
+    process.progress(io, init.environ_map, "Staging Lisp and runtime data\n", .{});
     for ([_][]const u8{ "lisp", "etc" }) |tree| {
         var from = try source.openDir(io, tree, .{ .iterate = true });
         defer from.close(io);
@@ -175,7 +176,7 @@ fn runNativePhase(init: std.process.Init, stage: Dir, src: []const u8, editor: [
             }
         }
         if (chunk % 5 == 0 or end == jobs.items.len)
-            std.debug.print("{s}: {d}/{d} ({d} failed)\n", .{ phase, end, jobs.items.len, failures });
+            process.progress(io, env, "{s}: {d}/{d} ({d} failed)\n", .{ phase, end, jobs.items.len, failures });
         // If the compiler is broken for every input, fail promptly instead
         // of launching thousands of identical failing child processes.
         if (failures >= 20 and failures * 2 >= end) break;
@@ -204,17 +205,12 @@ fn runNativeJob(io: std.Io, env: *const std.process.Environ.Map, src: []const u8
     defer gpa.free(result.stdout);
     defer gpa.free(result.stderr);
     if (result.term != .exited or result.term.exited != 0) {
-        std.debug.print("Native Lisp worker failed: {s} ({any})\n{s}{s}\n", .{ job.source, result.term, result.stdout, result.stderr });
+        std.log.err("Native Lisp worker failed: {s} ({any})\n{s}{s}", .{ job.source, result.term, result.stdout, result.stderr });
         job.failure = error.NativeLispWorkerFailed;
     }
 }
 
 fn run(io: std.Io, env: *const std.process.Environ.Map, cwd: []const u8, args: []const []const u8) !void {
-    std.debug.print("Running {s} {s}\n", .{ std.fs.path.basename(args[0]), args[args.len - 1] });
-    var child = try std.process.spawn(io, .{ .argv = args, .cwd = .{ .path = cwd }, .environ_map = env });
-    const term = try child.wait(io);
-    if (term != .exited or term.exited != 0) {
-        std.debug.print("Emacs build subprocess failed: {any}\n", .{term});
-        return error.EmacsBuildSubprocessFailed;
-    }
+    process.progress(io, env, "Running {s} {s}\n", .{ std.fs.path.basename(args[0]), args[args.len - 1] });
+    try process.run(io, env, cwd, args, error.EmacsBuildSubprocessFailed);
 }

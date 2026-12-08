@@ -19,7 +19,7 @@ pub fn build(b: *std.Build) void {
     const version = Version.read(b);
     const optimize = b.standardOptimizeOption(.{});
     const options = Options.parse(b);
-    const live_output = b.option(bool, "live-build-output", "Stream editor-stage output for CI diagnostics (reruns those steps)") orelse false;
+    const live_output = b.option(bool, "live-build-output", "Stream editor and manual output for CI diagnostics (reruns those steps)") orelse false;
     const archives = Win32Deps.Archives.init(b);
     const managed = ManagedDeps.add(b, target, options, archives);
     const with_tracy = b.option(bool, "with-tracy", "Compile the optional Tracy profiler client") orelse false;
@@ -72,7 +72,7 @@ pub fn build(b: *std.Build) void {
             else
                 null;
             const stage = addEditorStep(b, core, options, managed.bin_dir orelse external_bin, jit, live_output, version);
-            if (makeinfo) |exe| addInfoStep(b, stage, exe, version);
+            if (makeinfo) |exe| addInfoStep(b, stage, exe, version, live_output);
             if (options.bundle and options.prefix == null) managed.install(b);
             if (options.bundle and options.prefix != null) {
                 b.installDirectory(.{
@@ -515,7 +515,7 @@ fn addEditorStep(b: *std.Build, core: Core, options: Options, dependency_bin: ?s
     });
     const run = b.addRunArtifact(driver);
     run.setName("bootstrap, generate and byte-compile Lisp, dump the editor");
-    if (live_output) run.stdio = .inherit;
+    streamOutput(run, live_output);
     run.addDirectoryArg2(b.path("."), .{ .make_absolute = true });
     const stage = run.addOutputDirectoryArg2("editor", .{ .make_absolute = true });
     run.addFileArg2(core.temacs, .{ .make_absolute = true });
@@ -591,7 +591,13 @@ fn addPackageStep(b: *std.Build, step: *std.Build.Step, precompile: bool, versio
     step.dependOn(&b.addInstallFile(archive, filename).step);
 }
 
-fn addInfoStep(b: *std.Build, stage: std.Build.LazyPath, makeinfo: *std.Build.Step.Compile, version: Version) void {
+fn streamOutput(run: *std.Build.Step.Run, enabled: bool) void {
+    if (!enabled) return;
+    run.stdio = .inherit;
+    run.setEnvironmentVariable("EMACS_ZIG_LIVE_OUTPUT", "1");
+}
+
+fn addInfoStep(b: *std.Build, stage: std.Build.LazyPath, makeinfo: *std.Build.Step.Compile, version: Version, live_output: bool) void {
     const exe = b.addExecutable(.{
         .name = "emacs-info-stage",
         .root_module = b.createModule(.{
@@ -601,6 +607,7 @@ fn addInfoStep(b: *std.Build, stage: std.Build.LazyPath, makeinfo: *std.Build.St
         }),
     });
     const run = b.addRunArtifact(exe);
+    streamOutput(run, live_output);
     run.addDirectoryArg2(b.path("."), .{ .make_absolute = true });
     const output = run.addOutputDirectoryArg2("manuals", .{ .make_absolute = true });
     run.addFileArg2(makeinfo.getEmittedBin(), .{ .make_absolute = true });

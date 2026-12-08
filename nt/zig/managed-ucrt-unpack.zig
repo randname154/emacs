@@ -40,7 +40,6 @@ pub fn main(init: std.process.Init) !void {
         const name = args[i];
         const expected = args[i + 1];
         const location = args[i + 2];
-        std.debug.print("Reading pinned archive {s}\n", .{location});
         const compressed = (if (offline)
             cwd.readFileAlloc(io, location, init.gpa, .limited(archive_limit))
         else

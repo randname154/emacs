@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Build the installed Info tree with the pinned native Texinfo compiler.
 const std = @import("std");
+const process = @import("build-process.zig");
 const Dir = std.Io.Dir;
 const eq = std.mem.eql;
 
@@ -127,10 +128,5 @@ test "read a multiline upstream Info manifest without Make" {
 }
 
 fn run(io: std.Io, env: *const std.process.Environ.Map, cwd: []const u8, args: []const []const u8) !void {
-    var child = try std.process.spawn(io, .{ .cwd = .{ .path = cwd }, .argv = args, .environ_map = env });
-    const status = try child.wait(io);
-    if (status != .exited or status.exited != 0) {
-        std.debug.print("{s}: {s}: {any}\n", .{ args[0], args[args.len - 1], status });
-        return error.DocumentationBuildFailed;
-    }
+    try process.run(io, env, cwd, args, error.DocumentationBuildFailed);
 }
