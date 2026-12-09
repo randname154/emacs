@@ -12,6 +12,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Tracy enabled without opt-in, or editor failed
 
 $env:EMACS_TRACY = '1'
 $env:TRACY_NO_DBGHELP_INIT_LOAD = '1'
+$env:EMACS_TRACY_OPENP_DETAIL = 'tracy-openp-detail-fixture'
 $start = [Diagnostics.ProcessStartInfo]::new($Editor)
 $start.UseShellExecute = $false
 foreach ($argument in @('-Q', '--batch', '-l', $testFile, '-f', 'tracy-test-run')) {
@@ -77,6 +78,17 @@ if ($LASTEXITCODE -ne 0 -or @($requireRequests -match ',tracy-ci-require-feature
     @($requireRequests -match ',tracy-ci-require-feature file: tracy-ci-unused-argument$').Count -ne 1) {
     throw "Missing require arguments for the first, cached or explicit-filename calls"
 }
+$probeSummaries = @(& $csvexport -u -f 'openp probes' $Output)
+if ($LASTEXITCODE -ne 0 -or @($probeSummaries -match ',attr=1/4/0 open=1/0/0 eln-open=0/0/0 dir=0 fstat=1 handler=0 predicate=0 eln-source=0$').Count -lt 2) {
+    throw 'Did not see correct openp counts for the two suffix fixtures'
+}
+$probeDetails = @($messages -split "`n" | Where-Object { $_.Contains('openp detail: ') })
+if (@($probeDetails -match 'openp detail: attr miss .*tracy-openp-detail-fixture\.miss[1-4],').Count -ne 4 -or
+    @($probeDetails -match 'openp detail: open ok .*tracy-openp-detail-fixture\.el,').Count -ne 1 -or
+    ($probeDetails -match 'tracy-openp-summary-fixture|openp detail: open .*\.miss[1-4],')) {
+    throw 'openp detail did not distinguish four quick misses from the single open'
+}
+Write-Host 'Verified openp: four attribute misses, one open and fstat, path filtering'
 $frames = @(& $csvexport -F $Output)
 if ($LASTEXITCODE -ne 0) { throw 'Failed to export Tracy frame statistics' }
 $sets = @($frames | ConvertFrom-Csv)

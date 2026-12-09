@@ -13,6 +13,7 @@ struct emacs_tracy_scope
 
 void emacs_tracy_init (void);
 extern bool emacs_tracy_enabled;
+extern const char *emacs_tracy_openp_detail_filter;
 void syms_of_emacs_tracy (void);
 void emacs_tracy_unwind (specpdl_ref);
 void emacs_tracy_scope_begin (struct emacs_tracy_scope *,

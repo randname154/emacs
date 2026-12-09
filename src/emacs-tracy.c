@@ -28,6 +28,7 @@ static volatile LONG64 active_since;
 static volatile LONG command_work, ready_serial, frame_pending;
 
 bool emacs_tracy_enabled;
+const char *emacs_tracy_openp_detail_filter;
 extern uint64_t emacs_tracy_connection (void);
 #ifdef EMACS_TRACY_SAMPLING
 extern int emacs_tracy_sampling_active (void);
@@ -439,6 +440,10 @@ emacs_tracy_init (void)
   const char *enable = getenv ("EMACS_TRACY");
   if (!enable || strcmp (enable, "1"))
     return;
+
+  const char *filter = getenv ("EMACS_TRACY_OPENP_DETAIL");
+  if (filter && *filter)
+    emacs_tracy_openp_detail_filter = xstrdup (filter);
 
   /* Capture the native main thread ID; neither recorder needs Lisp locks. */
   main_thread_id = GetCurrentThreadId ();

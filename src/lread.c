@@ -1656,16 +1656,111 @@ directories, make sure the PREDICATE function returns `dir-ok' for them.  */)
   return file;
 }
 
+/* Leave the existing file selection and errno behavior in openp.  These
+   counters describe attempts at the Emacs wrapper boundary, not OS calls
+   made inside faccessat, emacs_open, or a file handler.  */
+struct openp_probe_stats;
+enum openp_probe_kind
+{
+  probe_attr, probe_open, probe_eln_open, probe_dir, probe_fstat,
+  probe_handler, probe_predicate, probe_eln_source, probe_kind_count
+};
+
+#ifdef EMACS_TRACY
+struct openp_probe_stats
+{
+  unsigned count[probe_kind_count][3]; /* Success, definite miss, other.  */
+  bool detail;
+};
+
+static void
+openp_probe_detail (enum openp_probe_kind kind, const char *path,
+                    unsigned result)
+{
+  static const char *const names[] =
+    { "attr", "open", "eln-open", "dir", "fstat", "handler", "predicate",
+      "eln-source" };
+  static const char *const results[] = { "ok", "miss", "other" };
+  int saved_errno = errno;
+  char text[1024];
+  int len = snprintf (text, sizeof text, "openp detail: %s %s %s",
+                      names[kind], results[result], path);
+  if (len > 0)
+    TracyCMessage (text, min ((size_t) len, sizeof text - 1));
+  errno = saved_errno;
+}
+
+static inline void
+openp_probe_note (struct openp_probe_stats *stats, enum openp_probe_kind kind,
+                  const char *path, int error)
+{
+  if (!stats)
+    return;
+  unsigned result = !error ? 0 : error == ENOENT || error == ENOTDIR ? 1 : 2;
+  stats->count[kind][result]++;
+  if (stats->detail && TracyCIsConnected)
+    openp_probe_detail (kind, path, result);
+}
+
+static void
+openp_probe_summary (struct emacs_tracy_scope *scope,
+                     const struct openp_probe_stats *stats)
+{
+  if (!TracyCIsConnected)
+    return;
+  char text[512];
+  int len = snprintf (text, sizeof text,
+                      "attr=%u/%u/%u open=%u/%u/%u eln-open=%u/%u/%u "
+                      "dir=%u fstat=%u handler=%u predicate=%u eln-source=%u",
+                      stats->count[probe_attr][0], stats->count[probe_attr][1],
+                      stats->count[probe_attr][2], stats->count[probe_open][0],
+                      stats->count[probe_open][1], stats->count[probe_open][2],
+                      stats->count[probe_eln_open][0],
+                      stats->count[probe_eln_open][1],
+                      stats->count[probe_eln_open][2],
+                      stats->count[probe_dir][0], stats->count[probe_fstat][0],
+                      stats->count[probe_handler][0],
+                      stats->count[probe_predicate][0],
+                      stats->count[probe_eln_source][0]
+                      + stats->count[probe_eln_source][2]);
+  if (len > 0)
+    TracyCZoneText (scope->zone, text, min ((size_t) len, sizeof text - 1));
+}
+#else
+# define openp_probe_note(stats, kind, path, error) ((void) (stats))
+#endif
+
+static inline int
+openp_access (const char *path, int mode, struct openp_probe_stats *stats)
+{
+  int rc = sys_faccessat (AT_FDCWD, path, mode, AT_EACCESS);
+  openp_probe_note (stats, probe_attr, path, rc ? errno : 0);
+  return rc;
+}
+
+static inline int
+openp_open (const char *path, struct openp_probe_stats *stats,
+            enum openp_probe_kind kind ATTRIBUTE_UNUSED)
+{
+  int fd = emacs_open (path, O_RDONLY, 0);
+  openp_probe_note (stats, kind, path, fd < 0 ? errno : 0);
+  return fd;
+}
+
 #ifdef HAVE_NATIVE_COMP
 static bool
 maybe_swap_for_eln1 (Lisp_Object src_name, Lisp_Object eln_name,
-		     Lisp_Object *filename, int *fd, struct timespec mtime)
+		     Lisp_Object *filename, int *fd, struct timespec mtime,
+		     struct openp_probe_stats *stats)
 {
   struct stat eln_st;
-  int eln_fd = emacs_open (SSDATA (ENCODE_FILE (eln_name)), O_RDONLY, 0);
+  Lisp_Object encoded = ENCODE_FILE (eln_name);
+  const char *path = SSDATA (encoded);
+  int eln_fd = openp_open (path, stats, probe_eln_open);
 
   if (eln_fd > 0)
     {
+      openp_probe_note (stats, probe_fstat, path, 0);
       if (sys_fstat (eln_fd, &eln_st) || S_ISDIR (eln_st.st_mode))
 	emacs_close (eln_fd);
       else
@@ -1695,7 +1790,7 @@ maybe_swap_for_eln1 (Lisp_Object src_name, Lisp_Object eln_name,
 
 static void
 maybe_swap_for_eln (bool no_native, Lisp_Object *filename, int *fd,
-		    struct timespec mtime)
+		    struct timespec mtime, struct openp_probe_stats *stats)
 {
 #ifdef HAVE_NATIVE_COMP
 
@@ -1714,10 +1809,16 @@ maybe_swap_for_eln (bool no_native, Lisp_Object *filename, int *fd,
   Lisp_Object eln_path_tail = Vnative_comp_eln_load_path;
   Lisp_Object src_name =
     Fsubstring (*filename, Qnil, make_fixnum (-1));
-  if (NILP (Ffile_exists_p (src_name)))
+  bool source_exists = !NILP (Ffile_exists_p (src_name));
+  openp_probe_note (stats, probe_eln_source, SSDATA (src_name),
+                    source_exists ? 0 : -1);
+  if (!source_exists)
     {
       src_name = concat2 (src_name, build_string (".gz"));
-      if (NILP (Ffile_exists_p (src_name)))
+      source_exists = !NILP (Ffile_exists_p (src_name));
+      openp_probe_note (stats, probe_eln_source, SSDATA (src_name),
+                        source_exists ? 0 : -1);
+      if (!source_exists)
 	{
 	  if (!NILP (find_symbol_value (
 		       Qnative_comp_warning_on_missing_source)))
@@ -1753,7 +1854,7 @@ maybe_swap_for_eln (bool no_native, Lisp_Object *filename, int *fd,
       Lisp_Object eln_name =
 	Fexpand_file_name (eln_rel_name,
 			   Fexpand_file_name (Vcomp_native_version_dir, dir));
-      if (maybe_swap_for_eln1 (src_name, eln_name, filename, fd, mtime))
+      if (maybe_swap_for_eln1 (src_name, eln_name, filename, fd, mtime, stats))
 	return;
     }
 
@@ -1763,7 +1864,7 @@ maybe_swap_for_eln (bool no_native, Lisp_Object *filename, int *fd,
 			   Fexpand_file_name (Vcomp_native_version_dir,
 					      dir));
   maybe_swap_for_eln1 (src_name, Fexpand_file_name (eln_rel_name, dir),
-		       filename, fd, mtime);
+		       filename, fd, mtime, stats);
 #endif
 }
 
@@ -1801,10 +1902,10 @@ maybe_swap_for_eln (bool no_native, Lisp_Object *filename, int *fd,
    to that directory in *PLATFORM instead of a file descriptor; in
    that case, value is -3.  */
 
-int
-openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
-       Lisp_Object *storeptr, Lisp_Object predicate, bool newer,
-       bool no_native, void **platform)
+static int
+openp_impl (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
+            Lisp_Object *storeptr, Lisp_Object predicate, bool newer,
+            bool no_native, void **platform, struct openp_probe_stats *stats)
 {
   ptrdiff_t fn_size = 100;
   char buf[100];
@@ -1922,6 +2023,10 @@ openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
 	    && !FIXNATP (predicate))
 	  {
 	    bool exists;
+            openp_probe_note (stats,
+                              NILP (predicate) || EQ (predicate, Qt)
+                              ? probe_handler : probe_predicate,
+                              fn, 0);
 	    if (NILP (predicate) || EQ (predicate, Qt))
 	      exists = !NILP (Ffile_readable_p (string));
 	    else
@@ -1963,10 +2068,10 @@ openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
 		fd = -1;
 		if (INT_MAX < XFIXNAT (predicate))
 		  last_errno = EINVAL;
-		else if (sys_faccessat (AT_FDCWD, pfn, XFIXNAT (predicate),
-					AT_EACCESS)
+		else if (openp_access (pfn, XFIXNAT (predicate), stats)
 			 == 0)
 		  {
+		    openp_probe_note (stats, probe_dir, pfn, 0);
 		    if (file_directory_p (encoded_fn))
 		      last_errno = EISDIR;
 		    else if (errno == ENOENT || errno == ENOTDIR)
@@ -1984,13 +2089,13 @@ openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
                     it.  Only open the file when we are sure that it
                     exists.  */
 #ifdef WINDOWSNT
-                if (sys_faccessat (AT_FDCWD, pfn, R_OK, AT_EACCESS))
+                if (openp_access (pfn, R_OK, stats))
                   fd = -1;
                 else
 #endif
 		  {
 #if !defined USE_ANDROID_ASSETS
-		    fd = emacs_open (pfn, O_RDONLY, 0);
+		    fd = openp_open (pfn, stats, probe_open);
 #else
 		    if (platform)
 		      {
@@ -2017,7 +2122,7 @@ openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
 			  fd = platform_fd.fd;
 		      }
 		    else
-		      fd = emacs_open (pfn, O_RDONLY, 0);
+		      fd = openp_open (pfn, stats, probe_open);
 #endif
 		  }
 
@@ -2028,6 +2133,7 @@ openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
 		  }
 		else
 		  {
+		    openp_probe_note (stats, probe_fstat, pfn, 0);
 		    int err = (sys_fstat (fd, &st) != 0 ? errno
 			       : S_ISDIR (st.st_mode) ? EISDIR : 0);
 		    if (err)
@@ -2059,7 +2165,7 @@ openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
 		else
 		  {
 		    maybe_swap_for_eln (no_native, &string, &fd,
-					get_stat_mtime (&st));
+					get_stat_mtime (&st), stats);
 		    /* We succeeded; return this descriptor and filename.  */
 		    if (storeptr)
 		      *storeptr = string;
@@ -2072,7 +2178,7 @@ openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
 	    if (0 <= save_fd && ! CONSP (XCDR (tail)))
 	      {
 		maybe_swap_for_eln (no_native, &save_string, &save_fd,
-				    save_mtime);
+				    save_mtime, stats);
 		if (storeptr)
 		  *storeptr = save_string;
 		SAFE_FREE ();
@@ -2090,6 +2196,37 @@ openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
 }
 
 
+int
+openp (Lisp_Object path, Lisp_Object str, Lisp_Object suffixes,
+       Lisp_Object *storeptr, Lisp_Object predicate, bool newer,
+       bool no_native, void **platform)
+{
+#ifdef EMACS_TRACY
+  if (emacs_tracy_enabled && TracyCIsConnected)
+    {
+      int incoming_errno = errno;
+      EMACS_TRACY_BEGIN (probes, "openp probes", true);
+      struct openp_probe_stats stats = {0};
+      const char *filter = emacs_tracy_openp_detail_filter;
+      stats.detail = filter && STRINGP (str)
+                     && strstr (SSDATA (str), filter);
+      errno = incoming_errno;
+      int fd = openp_impl (path, str, suffixes, storeptr, predicate, newer,
+                           no_native, platform,
+                           probes_scope.zone.active ? &stats : NULL);
+      int saved_errno = errno;
+      if (probes_scope.zone.active)
+        openp_probe_summary (&probes_scope, &stats);
+      EMACS_TRACY_END (probes);
+      errno = saved_errno;
+      return fd;
+    }
+#endif
+  return openp_impl (path, str, suffixes, storeptr, predicate, newer,
+                    no_native, platform, NULL);
+}
+
+
 /* Merge the list we've accumulated of globals from the current input source
    into the load_history variable.  The details depend on whether
    the source has an associated file name or not.

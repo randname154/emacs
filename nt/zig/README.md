@@ -287,6 +287,19 @@ for file misses and already-provided features; `Require feature` also
 shows an explicit filename. Internal C phase zones separate lookup,
 evaluation, and other load work.
 
+While connected, an `openp probes` child zone summarizes each completed
+lookup, including `locate-file`. `attr`, `open`, and `eln-open` report
+success / definite miss (`ENOENT` or `ENOTDIR`) / other error. The
+remaining fields count attempts: descriptor stats, directory checks,
+handler or predicate dispatches and the source-name checks before native
+Lisp lookup. Counts refer to the Emacs wrappers, not the Windows API calls
+nested within them. No per-candidate trace events are emitted by default.
+For a short targeted capture set e.g.
+`$env:EMACS_TRACY_OPENP_DETAIL = 'your-library-name'` before launching
+Emacs. Matching requests attach candidate paths and operation labels to
+Tracy Messages. Remove the filter for performance measurements; the
+summary and detail do not require ETW or a PDB.
+
 With Tracy enabled, Windows CPU stack sampling can supplement
 instrumented zones. It samples native CPU stacks, not interpreted Lisp
 function names. It uses Windows ETW; launch Emacs from an elevated

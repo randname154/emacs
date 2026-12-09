@@ -38,7 +38,19 @@
           (require 'tracy-ci-require-feature)
           (require 'tracy-ci-require-feature "tracy-ci-unused-argument")
           (when (load "tracy-ci-missing-file" t t)
-            (error "missing fixture unexpectedly loaded")))
+            (error "missing fixture unexpectedly loaded"))
+          ;; Missing suffixes must not open a file.  The first matching
+          ;; suffix opens exactly once, with a descriptor stat afterwards.
+          (dolist (base '("tracy-openp-detail-fixture" "tracy-openp-summary-fixture"))
+            (let ((path (expand-file-name (concat base ".el") dir)))
+              (with-temp-file path (insert "nil\n"))
+              (with-temp-file (expand-file-name (concat base ".backup.el") dir)
+                (insert "nil\n"))
+              (unless (equal path (locate-file-internal
+                                   base (list dir)
+                                   '(".miss1" ".miss2" ".miss3" ".miss4" ".el" ".backup.el")
+                                   nil))
+                (error "openp did not preserve suffix precedence: %s" path)))))
       (delete-directory dir t))))
 
 (byte-compile 'tracy-test-return)
