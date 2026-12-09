@@ -1727,7 +1727,7 @@ openp_probe_summary (struct emacs_tracy_scope *scope,
     TracyCZoneText (scope->zone, text, min ((size_t) len, sizeof text - 1));
 }
 #else
-# define openp_probe_note(stats, kind, path, error) ((void) (stats))
+# define openp_probe_note(stats, kind, path, error) ((void) (stats), (void) (kind))
 #endif
 
 static inline int
@@ -1740,7 +1740,7 @@ openp_access (const char *path, int mode, struct openp_probe_stats *stats)
 
 static inline int
 openp_open (const char *path, struct openp_probe_stats *stats,
-            enum openp_probe_kind kind ATTRIBUTE_UNUSED)
+            enum openp_probe_kind kind)
 {
   int fd = emacs_open (path, O_RDONLY, 0);
   openp_probe_note (stats, kind, path, fd < 0 ? errno : 0);
